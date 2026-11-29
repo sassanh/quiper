@@ -667,6 +667,7 @@ extension MainWindowController {
         NSLog("[TabHistory] keydown keyCode: %d, modifiers: %lu, Grave is: %d", keyCode, modifiers.rawValue, kVK_ANSI_Grave)
         let appShortcuts = Settings.shared.appShortcutBindings
         let config = HotkeyManager.Configuration(keyCode: UInt32(keyCode), modifierFlags: modifiers.rawValue)
+        let resolution = ShortcutValidator.resolution()
 
         let isControl = modifiers.contains(.control)
         let isOption = modifiers.contains(.option)
@@ -715,13 +716,22 @@ extension MainWindowController {
         }
 
         if isEmptyStateActive {
-            if let service = services.first(where: { $0.activationShortcut == config }) {
+            if let service = services.first(where: {
+                $0.activationShortcut == config
+                    && resolution.isActive(.engine($0.id), configuration: config)
+            }) {
                 handleActivationShortcut(for: service)
                 return true
             }
             if let digit = digitValue(for: keyCode) {
-                if (appShortcuts.sessionDigitsModifiers > 0 && modifiers.rawValue == appShortcuts.sessionDigitsModifiers) ||
-                    (appShortcuts.sessionDigitsAlternateModifiers.map { $0 > 0 && modifiers.rawValue == $0 } ?? false) {
+                let matchesSessionPrimary = appShortcuts.sessionDigitsModifiers > 0
+                    && modifiers.rawValue == appShortcuts.sessionDigitsModifiers
+                    && resolution.isActive(.sessionDigits(.primary), configuration: config)
+                let matchesSessionAlternate = appShortcuts.sessionDigitsAlternateModifiers.map {
+                    $0 > 0 && modifiers.rawValue == $0
+                } == true
+                    && resolution.isActive(.sessionDigits(.alternate), configuration: config)
+                if matchesSessionPrimary || matchesSessionAlternate {
                     let index = digit == 0 ? 9 : digit - 1
                     switchSession(to: index)
                     return true
@@ -733,7 +743,9 @@ extension MainWindowController {
                     }
                     return (1...services.count).contains(digit) ? digit - 1 : nil
                 }()
-                if appShortcuts.serviceDigitsPrimaryModifiers > 0 && modifiers.rawValue == appShortcuts.serviceDigitsPrimaryModifiers {
+                if appShortcuts.serviceDigitsPrimaryModifiers > 0
+                    && modifiers.rawValue == appShortcuts.serviceDigitsPrimaryModifiers
+                    && resolution.isActive(.engineDigits(.primary), configuration: config) {
                     if let idx = targetIndex {
                         selectService(at: idx)
                         return true
@@ -741,7 +753,8 @@ extension MainWindowController {
                 }
                 if let secondary = appShortcuts.serviceDigitsSecondaryModifiers,
                    secondary > 0,
-                   modifiers.rawValue == secondary {
+                   modifiers.rawValue == secondary,
+                   resolution.isActive(.engineDigits(.alternate), configuration: config) {
                     if let idx = targetIndex {
                         selectService(at: idx)
                         return true
@@ -749,7 +762,8 @@ extension MainWindowController {
                 }
             }
             
-            if matches(config, appShortcuts.configuration(for: .nextService)) || matches(config, appShortcuts.alternateConfiguration(for: .nextService)) {
+            if matchesActive(config, appShortcuts.configuration(for: .nextService), target: .appShortcut(.nextService, .primary), in: resolution)
+                || matchesActive(config, appShortcuts.alternateConfiguration(for: .nextService), target: .appShortcut(.nextService, .alternate), in: resolution) {
                 stepService(by: 1)
                 return true
             }
@@ -760,16 +774,19 @@ extension MainWindowController {
             let lockAllConfig = HotkeyManager.Configuration(keyCode: lockConfig.keyCode, modifierFlags: lockConfig.modifierFlags | NSEvent.ModifierFlags.shift.rawValue)
             let altLockAllConfig = altLockConfig.map { HotkeyManager.Configuration(keyCode: $0.keyCode, modifierFlags: $0.modifierFlags | NSEvent.ModifierFlags.shift.rawValue) }
             
-            if matches(config, lockAllConfig) || matches(config, altLockAllConfig) {
+            if matchesActive(config, lockAllConfig, target: .appShortcut(.lockCurrentEngine, .primary), in: resolution)
+                || matchesActive(config, altLockAllConfig, target: .appShortcut(.lockCurrentEngine, .alternate), in: resolution) {
                 handleLockAllEnginesShortcut()
                 return true
             }
             
-            if matches(config, lockConfig) || matches(config, altLockConfig) {
+            if matchesActive(config, lockConfig, target: .appShortcut(.lockCurrentEngine, .primary), in: resolution)
+                || matchesActive(config, altLockConfig, target: .appShortcut(.lockCurrentEngine, .alternate), in: resolution) {
                 handleLockCurrentEngineShortcut()
                 return true
             }
-            if matches(config, appShortcuts.configuration(for: .previousService)) || matches(config, appShortcuts.alternateConfiguration(for: .previousService)) {
+            if matchesActive(config, appShortcuts.configuration(for: .previousService), target: .appShortcut(.previousService, .primary), in: resolution)
+                || matchesActive(config, appShortcuts.alternateConfiguration(for: .previousService), target: .appShortcut(.previousService, .alternate), in: resolution) {
                 stepService(by: -1)
                 return true
             }
@@ -802,7 +819,8 @@ extension MainWindowController {
             return false
         }
 
-        if matches(config, appShortcuts.configuration(for: .nextSession)) || matches(config, appShortcuts.alternateConfiguration(for: .nextSession)) {
+        if matchesActive(config, appShortcuts.configuration(for: .nextSession), target: .appShortcut(.nextSession, .primary), in: resolution)
+            || matchesActive(config, appShortcuts.alternateConfiguration(for: .nextSession), target: .appShortcut(.nextSession, .alternate), in: resolution) {
             stepSession(by: 1)
             return true
         }
@@ -813,25 +831,30 @@ extension MainWindowController {
         let lockAllConfig = HotkeyManager.Configuration(keyCode: lockConfig.keyCode, modifierFlags: lockConfig.modifierFlags | NSEvent.ModifierFlags.shift.rawValue)
         let altLockAllConfig = altLockConfig.map { HotkeyManager.Configuration(keyCode: $0.keyCode, modifierFlags: $0.modifierFlags | NSEvent.ModifierFlags.shift.rawValue) }
         
-        if matches(config, lockAllConfig) || matches(config, altLockAllConfig) {
+        if matchesActive(config, lockAllConfig, target: .appShortcut(.lockCurrentEngine, .primary), in: resolution)
+            || matchesActive(config, altLockAllConfig, target: .appShortcut(.lockCurrentEngine, .alternate), in: resolution) {
             handleLockAllEnginesShortcut()
             return true
         }
         
-        if matches(config, lockConfig) || matches(config, altLockConfig) {
+        if matchesActive(config, lockConfig, target: .appShortcut(.lockCurrentEngine, .primary), in: resolution)
+            || matchesActive(config, altLockConfig, target: .appShortcut(.lockCurrentEngine, .alternate), in: resolution) {
             handleLockCurrentEngineShortcut()
             return true
         }
-        if matches(config, appShortcuts.configuration(for: .previousSession)) || matches(config, appShortcuts.alternateConfiguration(for: .previousSession)) {
+        if matchesActive(config, appShortcuts.configuration(for: .previousSession), target: .appShortcut(.previousSession, .primary), in: resolution)
+            || matchesActive(config, appShortcuts.alternateConfiguration(for: .previousSession), target: .appShortcut(.previousSession, .alternate), in: resolution) {
             stepSession(by: -1)
             return true
         }
 
-        if matches(config, appShortcuts.configuration(for: .nextService)) || matches(config, appShortcuts.alternateConfiguration(for: .nextService)) {
+        if matchesActive(config, appShortcuts.configuration(for: .nextService), target: .appShortcut(.nextService, .primary), in: resolution)
+            || matchesActive(config, appShortcuts.alternateConfiguration(for: .nextService), target: .appShortcut(.nextService, .alternate), in: resolution) {
             stepService(by: 1)
             return true
         }
-        if matches(config, appShortcuts.configuration(for: .previousService)) || matches(config, appShortcuts.alternateConfiguration(for: .previousService)) {
+        if matchesActive(config, appShortcuts.configuration(for: .previousService), target: .appShortcut(.previousService, .primary), in: resolution)
+            || matchesActive(config, appShortcuts.alternateConfiguration(for: .previousService), target: .appShortcut(.previousService, .alternate), in: resolution) {
             stepService(by: -1)
             return true
         }
@@ -851,19 +874,31 @@ extension MainWindowController {
             return true
         }
 
-        if let action = Settings.shared.customActions.first(where: { $0.shortcut == config }) {
+        if let action = Settings.shared.customActions.first(where: {
+            $0.shortcut == config
+                && resolution.isActive(.action($0.id), configuration: config)
+        }) {
             performCustomAction(action)
             return true
         }
         
-        if let service = services.first(where: { $0.activationShortcut == config }) {
+        if let service = services.first(where: {
+            $0.activationShortcut == config
+                && resolution.isActive(.engine($0.id), configuration: config)
+        }) {
             handleActivationShortcut(for: service)
             return true
         }
         
         if let digit = digitValue(for: keyCode) {
-            if (appShortcuts.sessionDigitsModifiers > 0 && modifiers.rawValue == appShortcuts.sessionDigitsModifiers) ||
-                (appShortcuts.sessionDigitsAlternateModifiers.map { $0 > 0 && modifiers.rawValue == $0 } ?? false) {
+            let matchesSessionPrimary = appShortcuts.sessionDigitsModifiers > 0
+                && modifiers.rawValue == appShortcuts.sessionDigitsModifiers
+                && resolution.isActive(.sessionDigits(.primary), configuration: config)
+            let matchesSessionAlternate = appShortcuts.sessionDigitsAlternateModifiers.map {
+                $0 > 0 && modifiers.rawValue == $0
+            } == true
+                && resolution.isActive(.sessionDigits(.alternate), configuration: config)
+            if matchesSessionPrimary || matchesSessionAlternate {
                 let index = digit == 0 ? 9 : digit - 1
                 switchSession(to: index)
                 return true
@@ -875,7 +910,9 @@ extension MainWindowController {
                 return (1...services.count).contains(digit) ? digit - 1 : nil
             }()
 
-            if appShortcuts.serviceDigitsPrimaryModifiers > 0 && modifiers.rawValue == appShortcuts.serviceDigitsPrimaryModifiers {
+            if appShortcuts.serviceDigitsPrimaryModifiers > 0
+                && modifiers.rawValue == appShortcuts.serviceDigitsPrimaryModifiers
+                && resolution.isActive(.engineDigits(.primary), configuration: config) {
                 if let idx = targetIndex {
                     selectService(at: idx)
                     return true
@@ -883,7 +920,8 @@ extension MainWindowController {
             }
             if let secondary = appShortcuts.serviceDigitsSecondaryModifiers,
                secondary > 0,
-               modifiers.rawValue == secondary {
+               modifiers.rawValue == secondary,
+               resolution.isActive(.engineDigits(.alternate), configuration: config) {
                 if let idx = targetIndex {
                     selectService(at: idx)
                     return true
@@ -1060,6 +1098,19 @@ extension MainWindowController {
     private func matches(_ lhs: HotkeyManager.Configuration, _ rhs: HotkeyManager.Configuration?) -> Bool {
         guard let rhs = rhs, !rhs.isDisabled else { return false }
         return lhs.keyCode == rhs.keyCode && lhs.modifierFlags == rhs.modifierFlags
+    }
+
+    /// A stored shortcut runs only while the document's resolution keeps it
+    /// active. Imported files can carry duplicates that the recorder would
+    /// reject, and the resolver is what decides which command owns the key.
+    private func matchesActive(
+        _ configuration: HotkeyManager.Configuration,
+        _ shortcut: HotkeyManager.Configuration?,
+        target: ShortcutTarget,
+        in resolution: ShortcutResolution
+    ) -> Bool {
+        guard matches(configuration, shortcut) else { return false }
+        return resolution.isActive(target, configuration: configuration)
     }
 
     /// Quiper-level hard private-browsing shortcut: Cmd+P. Not a custom

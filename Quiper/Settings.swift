@@ -283,9 +283,10 @@ class Settings: ObservableObject {
     /// browser; the fallback recorded when Quiper became the default, or the
     /// user's later choice. nil means Safari.
     @Published var defaultBrowserFallbackBundleIdentifier: String? = nil
-    /// iOS owns these bindings. macOS retains them so a shared settings file
-    /// remains lossless without interpreting UIKit key equivalents as Carbon keys.
-    private var preservedIOSHardwareKeyboardSettings: IOSHardwareKeyboardSettings?
+    /// The retired iPadOS keyboard payload this build could not interpret.
+    /// macOS keeps it verbatim so a newer iPadOS build can still read it.
+    private var uninterpretedIOSKeyboardPayload: JSONValue?
+    @Published var isLegacyKeyboardFoldNoticePresented = false
     @Published var settingsColorStyle: SettingsColorStyle = .colorful {
         didSet {
             saveSettings()
@@ -355,7 +356,8 @@ class Settings: ObservableObject {
         hotkeyConfiguration = HotkeyManager.defaultConfiguration
         customActions = []
         serviceZoomLevels = [:]
-        preservedIOSHardwareKeyboardSettings = nil
+        uninterpretedIOSKeyboardPayload = nil
+        isLegacyKeyboardFoldNoticePresented = false
         persistedTabState = nil
         hideQuiperWhenRetriggeringActiveEngineShortcut = true
         promptHistoryLimit = Self.defaultPromptHistoryLimit
@@ -513,7 +515,8 @@ class Settings: ObservableObject {
         }
         let useDefaultActions = !CommandLine.arguments.contains("--no-default-actions")
         customActions = loadedFromDisk ? (persisted.customActions ?? []) : (useDefaultActions ? DefaultActions.defaults : [])
-        preservedIOSHardwareKeyboardSettings = persisted.iosHardwareKeyboardSettings
+        uninterpretedIOSKeyboardPayload = persisted.iosHardwareKeyboardSettings
+        isLegacyKeyboardFoldNoticePresented = persisted.didFailToFoldLegacyIOSKeyboardSettings
         serviceZoomLevels = (persisted.serviceZoomLevels ?? [:]).mapValues { CGFloat($0) }
         applySimplePersistedFieldsForLoad(from: persisted)
         promptHistoryLimit = Self.clampedPromptHistoryLimit(persisted.promptHistoryLimit ?? Self.defaultPromptHistoryLimit)
@@ -575,7 +578,7 @@ class Settings: ObservableObject {
             payload.hotkey = hotkeyConfiguration
             payload.serviceZoomLevels = serviceZoomLevels.mapValues { Double($0) }
             payload.persistedTabState = persistedTabState
-            payload.iosHardwareKeyboardSettings = preservedIOSHardwareKeyboardSettings
+            payload.iosHardwareKeyboardSettings = uninterpretedIOSKeyboardPayload
             payload.hideQuiperWhenRetriggeringActiveEngineShortcut = persistedEngineShortcutToggleForSave()
             payload.quiperVersion = persistedQuiperVersionForSave()
             payload.promptHistoryLimit = promptHistoryLimit
@@ -680,7 +683,7 @@ class Settings: ObservableObject {
         payload.hotkey = hotkeyConfiguration
         payload.serviceZoomLevels = serviceZoomLevels.mapValues { Double($0) }
         payload.persistedTabState = tabStateForExport
-        payload.iosHardwareKeyboardSettings = preservedIOSHardwareKeyboardSettings
+        payload.iosHardwareKeyboardSettings = uninterpretedIOSKeyboardPayload
         payload.hideQuiperWhenRetriggeringActiveEngineShortcut = persistedEngineShortcutToggleForSave()
         payload.quiperVersion = persistedQuiperVersionForSave()
         payload.promptHistoryLimit = promptHistoryLimit
@@ -880,7 +883,8 @@ class Settings: ObservableObject {
         services = persisted.services
         customActions = persisted.customActions ?? []
         configureTemplateActionSyncMigration()
-        preservedIOSHardwareKeyboardSettings = persisted.iosHardwareKeyboardSettings
+        uninterpretedIOSKeyboardPayload = persisted.iosHardwareKeyboardSettings
+        isLegacyKeyboardFoldNoticePresented = persisted.didFailToFoldLegacyIOSKeyboardSettings
         serviceZoomLevels = (persisted.serviceZoomLevels ?? [:]).mapValues { CGFloat($0) }
         applySimplePersistedFields(from: persisted)
         promptHistoryLimit = Self.clampedPromptHistoryLimit(persisted.promptHistoryLimit ?? Self.defaultPromptHistoryLimit)

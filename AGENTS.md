@@ -2,31 +2,34 @@
 
 ## Project Structure & Module Organization
 
-- App code lives in `Sources/Quiper/`. Entry points: `Main.swift` (launch), `App.swift` (app delegate), and `MainWindowController.swift` (overlay window + tab stacks). UI components and helpers sit beside them (e.g., `HotkeyCaptureOverlay.swift`, `OverlayWindow.swift`, `WebNotificationBridge.swift`).
-- Shared constants and settings: `Constants.swift`, `Settings.swift`, `SettingsView.swift`, `ActionsSettingsView.swift`.
-- Assets: `Sources/Quiper/logo/` and `Supporting/` (Info.plist, icon resources). Release builds drop `Quiper.app` at repo root.
+- macOS app code lives in `Quiper/`. Entry points: `Main.swift` (launch), `App.swift` (app delegate), and `MainWindowController.swift` plus its extensions (overlay window + tab stacks). Reusable views sit in `Quiper/Components/`, with helpers beside the entry points (e.g., `OverlayWindow.swift`, `ShortcutRecorder.swift`, `WebViewManager.swift`).
+- Code shared by macOS and iOS lives in `QuiperShared/`: constants (`Constants.swift`), settings models and persistence (`SharedSettings.swift`, `SettingsCodec.swift`), and the notification bridge (`WebNotificationBridge.swift`).
+- iOS app code lives in `QuiperiOS/`; the login-item link helper lives in `QuiperLinkHelper/`.
+- Settings UI: `Quiper/Settings.swift`, `Quiper/SettingsView.swift`, and `Quiper/Components/SettingsComponents.swift`.
+- Assets: `Quiper/Assets.xcassets`, `Quiper/logo/`, and `Supporting/Info.plist`. Release builds drop `Quiper.app` at repo root.
 
 ## Build, Test, and Development Commands
 
-- `xcodebuild -project Quiper.xcodeproj -scheme Quiper -configuration Debug -destination "platform=macOS" build` — Debug build.
-- `./build-app.sh` — Release bundle + Info.plist + assets + ad-hoc codesign; outputs `Quiper.app`.
-- Ensure Xcode 16+ Command Line Tools (`xcode-select --install`) are available.
+- `xcodebuild -project Quiper.xcodeproj -scheme Quiper -configuration Debug -destination "platform=macOS" build` — Debug build (macOS 14.6+ deployment target).
+- `./build-app.sh` — universal Release bundle (arm64 + x86_64) + Info.plist + assets + codesign; outputs `Quiper.app` at repo root.
+- The macOS scheme is `Quiper`; the iOS scheme is `QuiperiOS`.
+- Ensure a current Xcode toolchain is installed (`xcode-select --install`; the repo builds with Xcode 27.2).
 
 ## Coding Style & Naming Conventions
 
-- Swift 6.2 target; use 4-space indentation and file-scoped `import`s.
+- Swift 5 language mode with `SWIFT_APPROACHABLE_CONCURRENCY` enabled; write concurrency-clean code that also passes under Swift 6 rules. Use 4-space indentation and file-scoped `import`s.
 - Types and protocols in UpperCamelCase; properties, functions, locals in lowerCamelCase; constants prefer `let`.
 - Favor `struct` and `enum` for value semantics; mark classes `final` unless subclassed.
 - Keep UI work on the main thread; isolate side effects in helpers (e.g., notification dispatch, hotkey capture).
-- Follow the [Settings Styling Standards](file:///Users/sassanharadji/Projects/Personal/quiper/docs/settings-styling.md) when adding or modifying rows, sections, and controls in the Settings window.
+- Follow the [Settings Styling Standards](docs/settings-styling.md) when adding or modifying rows, sections, and controls in the Settings window.
 - If you introduce formatting, use `swift-format` defaults; avoid reflowing unchanged code.
 
 ## Testing Guidelines
 
-- The XCTest targets are `QuiperTests` (unit tests) and `QuiperUITests` (UI tests).
-- Prefer focused unit tests for shortcut parsing, notification metadata, and settings serialization. Run only unit tests with:
+- The XCTest targets are `QuiperTests` (macOS unit), `QuiperUITests` (macOS UI), `QuiperiOSTests` (iOS unit), and `QuiperiOSUITests` (iOS UI).
+- Prefer focused unit tests for shortcut parsing, notification metadata, and settings serialization. Run only macOS unit tests with:
   `xcodebuild test -project Quiper.xcodeproj -scheme Quiper -destination "platform=macOS" -only-testing:QuiperTests`
-- To run all tests including code coverage, run `./tests-with-coverage.sh`.
+- To run tests with code coverage, run `./tests-with-coverage.sh [macos-unit|macos-ui|ios-unit|ios-ui|macos-all]` (defaults to `macos-all`).
 - For UI changes, include a quick manual checklist (hotkey capture, overlay show/hide, service switching) in the PR.
 
 ## Commit & Pull Request Guidelines

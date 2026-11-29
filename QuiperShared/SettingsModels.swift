@@ -1,10 +1,6 @@
-#if os(macOS)
-import AppKit
-import Carbon
-
 /// The per-app shortcut bindings persisted with the settings — the payload
 /// only; the listener machinery that registers them lives in the app.
-struct AppShortcutBindings: Codable, Equatable {
+struct AppShortcutBindings: Codable, Equatable, Sendable {
     enum Key: String, CaseIterable, Codable, Identifiable {
         case nextSession
         case previousSession
@@ -46,34 +42,34 @@ struct AppShortcutBindings: Codable, Equatable {
 
     static let defaults = AppShortcutBindings(
         nextSession: HotkeyConfiguration(
-            keyCode: UInt32(kVK_RightArrow),
-            modifierFlags: NSEvent.ModifierFlags([.command, .shift]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "\u{F703}"),
+            modifierFlags: ShortcutModifiers([.command, .shift]).rawValue
         ),
         previousSession: HotkeyConfiguration(
-            keyCode: UInt32(kVK_LeftArrow),
-            modifierFlags: NSEvent.ModifierFlags([.command, .shift]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "\u{F702}"),
+            modifierFlags: ShortcutModifiers([.command, .shift]).rawValue
         ),
         nextService: HotkeyConfiguration(
-            keyCode: UInt32(kVK_RightArrow),
-            modifierFlags: NSEvent.ModifierFlags([.command, .control]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "\u{F703}"),
+            modifierFlags: ShortcutModifiers([.command, .control]).rawValue
         ),
         previousService: HotkeyConfiguration(
-            keyCode: UInt32(kVK_LeftArrow),
-            modifierFlags: NSEvent.ModifierFlags([.command, .control]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "\u{F702}"),
+            modifierFlags: ShortcutModifiers([.command, .control]).rawValue
         ),
         lockCurrentEngine: HotkeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_L),
-            modifierFlags: NSEvent.ModifierFlags([.command, .option]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "l"),
+            modifierFlags: ShortcutModifiers([.command, .option]).rawValue
         ),
         alternateNextSession: nil,
         alternatePreviousSession: nil,
         alternateNextService: nil,
         alternatePreviousService: nil,
         alternateLockCurrentEngine: nil,
-        sessionDigitsModifiers: NSEvent.ModifierFlags.command.rawValue,
+        sessionDigitsModifiers: ShortcutModifiers.command.rawValue,
         sessionDigitsAlternateModifiers: nil,
         serviceDigitsModifiers: nil,
-        serviceDigitsPrimaryModifiers: NSEvent.ModifierFlags([.command, .control]).rawValue,
+        serviceDigitsPrimaryModifiers: ShortcutModifiers([.command, .control]).rawValue,
         serviceDigitsSecondaryModifiers: nil
     )
 
@@ -142,4 +138,3 @@ extension AppShortcutBindings {
         serviceDigitsSecondaryModifiers = try container.decodeIfPresent(UInt.self, forKey: .serviceDigitsSecondaryModifiers)
     }
 }
-#endif

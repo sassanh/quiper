@@ -105,7 +105,12 @@ enum IOSCommandError: LocalizedError, Equatable, Sendable {
 @Observable
 final class IOSSceneCommandContext {
     var errorMessage: String?
-    var isRecordingShortcut = false
+    /// The recorder that is capturing a shortcut, if any. The key commands stop
+    /// claiming key equivalents while this is set so the pressed keys reach the
+    /// recorder instead of triggering a command.
+    var recordingRecorderID: String?
+
+    var isRecordingShortcut: Bool { recordingRecorderID != nil }
 
     @ObservationIgnored
     var presentationHandler: ((IOSScenePresentationCommand) -> Void)?

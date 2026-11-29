@@ -106,7 +106,6 @@ final class QuiperiOSUITests: XCTestCase {
     func testHardwareKeyboardCommandsWorkWhileWebInputOwnsFocus() {
         relaunch(with: [
             "--ui-testing",
-            "--ui-testing-hardware-keyboard-seen",
             "--ui-testing-hardware-keyboard-connected"
         ])
 
@@ -118,19 +117,13 @@ final class QuiperiOSUITests: XCTestCase {
         wait(forValue: "active", on: app.buttons["session-1"])
     }
 
-    func testHardwareKeyboardSettingsAppearOnlyAfterDetection() {
+    func testKeyboardShortcutsAreAlwaysAvailable() {
         app.buttons["actions-menu"].tap()
         app.buttons["Settings"].tap()
-        XCTAssertFalse(app.descendants(matching: .any)["hardware-keyboard-settings"].exists)
-
-        relaunch(with: ["--ui-testing", "--ui-testing-hardware-keyboard-seen"])
-
-        app.buttons["actions-menu"].tap()
-        app.buttons["Settings"].tap()
-        let row = app.buttons["hardware-keyboard-settings"]
+        let row = app.buttons["keyboard-shortcuts-settings"]
         XCTAssertTrue(scrollToHittable(row, in: app.collectionViews.firstMatch))
         XCTAssertTrue(app.staticTexts["Not Connected"].exists)
-        let keyboardSettings = app.navigationBars["Hardware Keyboard"]
+        let keyboardSettings = app.navigationBars["Keyboard Shortcuts"]
         XCTAssertTrue(tap(row, until: keyboardSettings))
     }
 

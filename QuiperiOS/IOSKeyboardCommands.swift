@@ -4,7 +4,7 @@ private struct IOSResolvedCommandShortcut: Identifiable {
     let id: String
     let title: String
     let command: IOSAppCommand
-    let shortcut: IOSKeyboardShortcut
+    let configuration: HotkeyConfiguration
 }
 
 @MainActor
@@ -14,25 +14,7 @@ struct IOSKeyboardCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Quiper") {
-            ForEach(configurableShortcuts) { item in
-                commandButton(item)
-            }
-
-            Divider()
-
-            ForEach(sessionDigitShortcuts) { item in
-                commandButton(item)
-            }
-            ForEach(engineDigitShortcuts) { item in
-                commandButton(item)
-            }
-
-            Divider()
-
-            ForEach(actionShortcuts) { item in
-                commandButton(item)
-            }
-            ForEach(engineShortcuts) { item in
+            ForEach(resolvedShortcuts) { item in
                 commandButton(item)
             }
 
@@ -46,7 +28,8 @@ struct IOSKeyboardCommands: Commands {
 
     @ViewBuilder
     private func commandButton(_ item: IOSResolvedCommandShortcut) -> some View {
-        if let shortcut = keyboardShortcut(from: item.shortcut), sceneContext?.isRecordingShortcut != true {
+        if let shortcut = item.configuration.keyEquivalent,
+           sceneContext?.isRecordingShortcut != true {
             Button(item.title) {
                 execute(item.command)
             }
@@ -60,143 +43,85 @@ struct IOSKeyboardCommands: Commands {
         }
     }
 
-    private var configurableShortcuts: [IOSResolvedCommandShortcut] {
+    /// The commands the menu can register after fixed commands and earlier
+    /// assignments claim their keys. A shortcut that loses a conflict is left
+    /// out here and reported in Settings.
+    private var resolvedShortcuts: [IOSResolvedCommandShortcut] {
         var result: [IOSResolvedCommandShortcut] = []
-        let settings = environment.iosHardwareKeyboardSettings
-        for command in IOSConfigurableKeyboardCommand.allCases {
-            let binding = settings.binding(for: command)
-            let values: [(String, IOSKeyboardBindingIdentifier.Variant, IOSKeyboardShortcut?)] = [
-                ("primary", .primary, binding.primary),
-                ("alternate", .alternate, binding.alternate)
-            ]
-            for (variantName, variant, shortcut) in values {
-                guard let shortcut,
-                      isValid(shortcut, replacing: .command(command, variant)) else { continue }
+        for active in environment.shortcutResolution.active {
+            let assignment = active.assignment
+            guard let configuration = assignment.primaryConfiguration else { continue }
+            switch assignment.target {
+            case .appShortcut(let key, let variant):
                 result.append(
                     IOSResolvedCommandShortcut(
-                        id: "command-\(command.rawValue)-\(variantName)",
-                        title: command.displayTitle,
-                        command: command.appCommand,
-                        shortcut: shortcut
+                        id: "command-\(key.rawValue)-\(variant.rawValue)",
+                        title: key.displayTitle,
+                        command: appCommand(for: key),
+                        configuration: configuration
                     )
                 )
-                if command == .lockCurrentEngine {
-                    var modifiers = shortcut.modifiers
-                    modifiers.insert(.shift)
+                if key == .lockCurrentEngine, assignment.claims.count > 1 {
                     result.append(
                         IOSResolvedCommandShortcut(
-                            id: "command-lock-all-\(variantName)",
+                            id: "command-lock-all-\(variant.rawValue)",
                             title: "Lock All Protected Engines",
                             command: .lock(.allProtected),
-                            shortcut: IOSKeyboardShortcut(shortcut.input, modifiers: modifiers)
+                            configuration: assignment.claims[1].configuration
                         )
                     )
                 }
-            }
-        }
-        return result
-    }
-
-    private var sessionDigitShortcuts: [IOSResolvedCommandShortcut] {
-        digitShortcuts(
-            prefix: "session",
-            title: "Open Session",
-            modifiers: environment.iosHardwareKeyboardSettings.sessionDigitModifiers,
-            identifier: { .sessionDigits($0) },
-            indices: Array(SessionSlots.range),
-            command: { .selectSession($0) }
-        )
-    }
-
-    private var engineDigitShortcuts: [IOSResolvedCommandShortcut] {
-        digitShortcuts(
-            prefix: "engine",
-            title: "Open Engine",
-            modifiers: environment.iosHardwareKeyboardSettings.engineDigitModifiers,
-            identifier: { .engineDigits($0) },
-            indices: Array(environment.services.indices.prefix(SessionSlots.count)),
-            command: { .selectEngine($0) }
-        )
-    }
-
-    private func digitShortcuts(
-        prefix: String,
-        title: String,
-        modifiers: IOSDualModifierBinding,
-        identifier: (IOSKeyboardBindingIdentifier.Variant) -> IOSKeyboardBindingIdentifier,
-        indices: [Int],
-        command: (Int) -> IOSAppCommand
-    ) -> [IOSResolvedCommandShortcut] {
-        var result: [IOSResolvedCommandShortcut] = []
-        let groups: [(String, IOSKeyboardBindingIdentifier.Variant, IOSKeyboardModifiers?)] = [
-            ("primary", .primary, modifiers.primary),
-            ("alternate", .alternate, modifiers.alternate)
-        ]
-        for (variantName, variant, modifierGroup) in groups {
-            guard let modifierGroup,
-                  IOSKeyboardShortcutValidator.validateDigitModifiers(
-                      modifierGroup,
-                      replacing: identifier(variant),
-                      settings: environment.iosHardwareKeyboardSettings,
-                      actions: environment.customActions,
-                      engines: environment.services
-                  ) == nil else { continue }
-            for index in indices {
-                let label = SessionSlots.label(for: index)
+            case .sessionDigits(let variant):
+                guard let digit = ShortcutKeyMap.digitValue(
+                    forKeyCode: configuration.keyCode
+                ) else { continue }
+                let index = digit == 0 ? SessionSlots.count - 1 : digit - 1
                 result.append(
                     IOSResolvedCommandShortcut(
-                        id: "\(prefix)-\(variantName)-\(index)",
-                        title: "\(title) \(label)",
-                        command: command(index),
-                        shortcut: IOSKeyboardShortcut(label, modifiers: modifierGroup)
+                        id: "session-\(variant.rawValue)-\(digit)",
+                        title: assignment.title,
+                        command: .selectSession(index),
+                        configuration: configuration
                     )
                 )
+            case .engineDigits(let variant):
+                guard let digit = ShortcutKeyMap.digitValue(
+                    forKeyCode: configuration.keyCode
+                ) else { continue }
+                let index = digit == 0 ? SessionSlots.count - 1 : digit - 1
+                guard index < environment.services.count else { continue }
+                result.append(
+                    IOSResolvedCommandShortcut(
+                        id: "engine-\(variant.rawValue)-\(digit)",
+                        title: assignment.title,
+                        command: .selectEngine(index),
+                        configuration: configuration
+                    )
+                )
+            case .action(let actionID):
+                result.append(
+                    IOSResolvedCommandShortcut(
+                        id: "action-\(actionID)",
+                        title: assignment.title,
+                        command: .runAction(actionID: actionID, engineID: nil),
+                        configuration: configuration
+                    )
+                )
+            case .engine(let serviceID):
+                let name = environment.services.first { $0.id == serviceID }?.name ?? "Engine"
+                result.append(
+                    IOSResolvedCommandShortcut(
+                        id: "engine-binding-\(serviceID)",
+                        title: "Open \(name)",
+                        command: .openEngine(serviceID),
+                        configuration: configuration
+                    )
+                )
+            case .globalShortcut:
+                continue
             }
         }
         return result
-    }
-
-    private var actionShortcuts: [IOSResolvedCommandShortcut] {
-        environment.customActions.compactMap { action in
-            guard let shortcut = environment.iosHardwareKeyboardSettings.actionShortcut(for: action.id),
-                  isValid(shortcut, replacing: .action(action.id)) else {
-                return nil
-            }
-            return IOSResolvedCommandShortcut(
-                id: "action-\(action.id)",
-                title: action.name,
-                command: .runAction(actionID: action.id, engineID: nil),
-                shortcut: shortcut
-            )
-        }
-    }
-
-    private var engineShortcuts: [IOSResolvedCommandShortcut] {
-        environment.services.compactMap { engine in
-            guard let shortcut = environment.iosHardwareKeyboardSettings.engineShortcut(for: engine.id),
-                  isValid(shortcut, replacing: .engine(engine.id)) else {
-                return nil
-            }
-            return IOSResolvedCommandShortcut(
-                id: "engine-binding-\(engine.id)",
-                title: "Open \(engine.name)",
-                command: .openEngine(engine.id),
-                shortcut: shortcut
-            )
-        }
-    }
-
-    private func isValid(
-        _ shortcut: IOSKeyboardShortcut,
-        replacing identifier: IOSKeyboardBindingIdentifier
-    ) -> Bool {
-        IOSKeyboardShortcutValidator.validate(
-            shortcut,
-            replacing: identifier,
-            settings: environment.iosHardwareKeyboardSettings,
-            actions: environment.customActions,
-            engines: environment.services
-        ) == nil
     }
 
     private func execute(_ command: IOSAppCommand) {
@@ -210,54 +135,41 @@ struct IOSKeyboardCommands: Commands {
         }
     }
 
-    private func keyboardShortcut(
-        from shortcut: IOSKeyboardShortcut
-    ) -> (key: KeyEquivalent, modifiers: EventModifiers)? {
-        guard shortcut.input.count == 1, let character = shortcut.input.first else { return nil }
-        return (KeyEquivalent(character), EventModifiers(shortcut.modifiers))
-    }
-
     private static let fixedShortcuts: [IOSResolvedCommandShortcut] =
-        IOSFixedKeyboardShortcut.all.compactMap { item in
-            guard let command = fixedCommand(id: item.id) else { return nil }
-            return .init(id: item.id, title: item.title, command: command, shortcut: item.shortcut)
+        IOSFixedCommand.all.map { item in
+            IOSResolvedCommandShortcut(
+                id: item.id,
+                title: item.title,
+                command: item.command,
+                configuration: item.configuration
+            )
         }
 
-    private static func fixedCommand(id: String) -> IOSAppCommand? {
-        switch id {
-        case "history": .showHistory
-        case "mru": .cycleMRU(reverse: false)
-        case "mru-reverse": .cycleMRU(reverse: true)
-        case "close": .closeSession
-        case "reload": .reload(.normal)
-        case "force-reload": .reload(.force)
-        case "origin-reload": .reload(.fromOrigin)
-        case "find": .find(.show)
-        case "find-next": .find(.next)
-        case "find-previous": .find(.previous)
-        case "settings": .showSettings
-        case "zoom-in": .zoom(.inStep)
-        case "zoom-out": .zoom(.outStep)
-        case "zoom-reset": .zoom(.reset)
-        default: nil
-        }
-    }
-}
-
-private extension IOSConfigurableKeyboardCommand {
-    var appCommand: IOSAppCommand {
-        switch self {
+    private func appCommand(for key: AppShortcutBindings.Key) -> IOSAppCommand {
+        switch key {
         case .nextSession: .nextSession
         case .previousSession: .previousSession
-        case .nextEngine: .nextEngine
-        case .previousEngine: .previousEngine
+        case .nextService: .nextEngine
+        case .previousService: .previousEngine
         case .lockCurrentEngine: .lock(.current)
         }
     }
 }
 
+private extension HotkeyConfiguration {
+    /// The key and modifiers SwiftUI matches for this shortcut, or `nil` when
+    /// the shortcut is disabled or its key produces no character.
+    var keyEquivalent: (key: KeyEquivalent, modifiers: EventModifiers)? {
+        guard !isDisabled,
+              let character = ShortcutKeyMap.character(forKeyCode: keyCode)?.first else {
+            return nil
+        }
+        return (KeyEquivalent(character), EventModifiers(modifiers))
+    }
+}
+
 private extension EventModifiers {
-    init(_ modifiers: IOSKeyboardModifiers) {
+    init(_ modifiers: ShortcutModifiers) {
         self = []
         if modifiers.contains(.command) { insert(.command) }
         if modifiers.contains(.option) { insert(.option) }

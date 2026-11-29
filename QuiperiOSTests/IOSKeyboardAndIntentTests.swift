@@ -8,187 +8,117 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct IOSKeyboardAndIntentTests {
-    @Test func keyboardSettingsDefaultsAndExplicitClearingAreStable() throws {
-        let defaults = IOSHardwareKeyboardSettings.defaults
-        #expect(defaults.version == 1)
-        #expect(defaults.binding(for: .nextSession).primary == .init(
-            IOSHardwareKeyboardSettings.rightArrowInput,
-            modifiers: [.command, .shift]
-        ))
-        #expect(defaults.binding(for: .nextEngine).primary == .init(
-            IOSHardwareKeyboardSettings.rightArrowInput,
-            modifiers: [.command, .control]
-        ))
-        #expect(defaults.binding(for: .lockCurrentEngine).primary == .init(
-            "l",
-            modifiers: [.command, .option]
-        ))
-        #expect(defaults.sessionDigitModifiers.primary == .command)
-        #expect(defaults.engineDigitModifiers.primary == [.command, .control])
-        #expect(defaults.actionShortcut(for: DefaultEngineDefinitions.newSessionActionID) == .init(
-            "n",
-            modifiers: .command
-        ))
-        #expect(defaults.actionShortcut(for: DefaultEngineDefinitions.newTemporarySessionActionID) == .init(
-            "n",
-            modifiers: [.command, .shift]
-        ))
-        #expect(defaults.actionShortcut(for: DefaultEngineDefinitions.shareActionID) == .init(
-            "s",
-            modifiers: [.command, .shift]
-        ))
-        #expect(defaults.actionShortcut(for: DefaultEngineDefinitions.historyActionID) == .init(
-            "h",
-            modifiers: [.command, .shift]
-        ))
-        #expect(defaults.actionShortcut(for: DefaultEngineDefinitions.openSettingsActionID) == .init(
-            ",",
-            modifiers: .command
-        ))
+    @Test func sharedShortcutDefaultsMatchBothPlatforms() {
+        let defaults = AppShortcutBindings.defaults
+        #expect(defaults.nextSession == configuration("\u{F703}", [.command, .shift]))
+        #expect(defaults.previousSession == configuration("\u{F702}", [.command, .shift]))
+        #expect(defaults.nextService == configuration("\u{F703}", [.command, .control]))
+        #expect(defaults.previousService == configuration("\u{F702}", [.command, .control]))
+        #expect(defaults.lockCurrentEngine == configuration("l", [.command, .option]))
+        #expect(defaults.alternateNextSession == nil)
+        #expect(defaults.alternateLockCurrentEngine == nil)
+        #expect(defaults.sessionDigitsModifiers == ShortcutModifiers.command.rawValue)
+        #expect(defaults.serviceDigitsPrimaryModifiers
+            == ShortcutModifiers([.command, .control]).rawValue)
 
-        let actionID = UUID()
-        var settings = defaults
-        settings.commandBindings[.nextSession]?.primary = nil
-        settings.actionBindings[actionID] = IOSKeyboardShortcutOverride(nil)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let firstData = try encoder.encode(settings)
-        let decoded = try JSONDecoder().decode(IOSHardwareKeyboardSettings.self, from: firstData)
-        let secondData = try encoder.encode(decoded)
-
-        #expect(decoded.binding(for: .nextSession).primary == nil)
-        #expect(decoded.actionBindings[actionID] == IOSKeyboardShortcutOverride(nil))
-        #expect(firstData == secondData)
-
-        var partialSource = defaults
-        partialSource.hasSeenHardwareKeyboard = true
-        partialSource.commandBindings = [.nextSession: IOSDualKeyboardBinding()]
-        let partial = try JSONDecoder().decode(
-            IOSHardwareKeyboardSettings.self,
-            from: encoder.encode(partialSource)
-        )
-        #expect(partial.hasSeenHardwareKeyboard)
-        #expect(partial.binding(for: .nextSession).primary == nil)
-        #expect(partial.binding(for: .nextEngine) == defaults.binding(for: .nextEngine))
-        #expect(partial.actionBindings == defaults.actionBindings)
+        let actions = DefaultActions.defaults
+        #expect(actionShortcut(DefaultEngineDefinitions.newSessionActionID, in: actions)
+            == configuration("n", .command))
+        #expect(actionShortcut(DefaultEngineDefinitions.newTemporarySessionActionID, in: actions)
+            == configuration("n", [.command, .shift]))
+        #expect(actionShortcut(DefaultEngineDefinitions.shareActionID, in: actions)
+            == configuration("s", [.command, .shift]))
+        #expect(actionShortcut(DefaultEngineDefinitions.historyActionID, in: actions)
+            == configuration("h", [.command, .shift]))
+        #expect(actionShortcut(DefaultEngineDefinitions.openSettingsActionID, in: actions)
+            == configuration(",", .command))
     }
 
     @Test func shortcutValidationRejectsUnsafeAndConflictingBindings() {
-        let action = CustomAction(id: UUID(), name: "Custom")
-        let engine = makeService(name: "Engine")
-        var settings = IOSHardwareKeyboardSettings.defaults
-        settings.actionBindings[action.id] = IOSKeyboardShortcutOverride(
-            IOSKeyboardShortcut("1", modifiers: .command)
+        let action = CustomAction(
+            id: UUID(),
+            name: "Custom",
+            shortcut: configuration("1", .command)
         )
+        let engine = makeService(name: "Engine")
+        let bindings = AppShortcutBindings.defaults
 
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("x", modifiers: []),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .modifierRequired)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("h", modifiers: .command),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .systemReserved)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("f", modifiers: .command),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .fixedCommand("Find in Page"))
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("1", modifiers: .command),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .duplicate("Session Selection"))
-        #expect(IOSKeyboardShortcutValidator.validateDigitModifiers(
+        func validate(
+            _ configuration: HotkeyConfiguration,
+            replacing target: IOSShortcutTarget
+        ) -> IOSShortcutValidationError? {
+            IOSShortcutValidator.validate(
+                configuration,
+                replacing: target,
+                appShortcuts: bindings,
+                actions: [action],
+                engines: [engine]
+            )
+        }
+
+        #expect(validate(configuration("x", []), replacing: .engine(engine.id))
+            == .modifierRequired)
+        #expect(validate(configuration("h", .command), replacing: .engine(engine.id))
+            == .systemReserved)
+        #expect(validate(configuration("f", .command), replacing: .engine(engine.id))
+            == .fixedCommand("Find in Page"))
+        // Custom actions are consulted before session-digit groups, matching
+        // macOS; keypad 1 is the same shortcut as top-row 1 in character space.
+        #expect(validate(configuration("1", .command), replacing: .engine(engine.id))
+            == .duplicate("Custom"))
+        #expect(validate(
+            HotkeyConfiguration(
+                keyCode: 0x53,
+                modifierFlags: ShortcutModifiers.command.rawValue
+            ),
+            replacing: .engine(engine.id)
+        ) == .duplicate("Custom"))
+        #expect(validate(
+            HotkeyConfiguration(
+                keyCode: 0x51,
+                modifierFlags: ShortcutModifiers.command.rawValue
+            ),
+            replacing: .engine(engine.id)
+        ) == .fixedCommand("Zoom In"))
+        #expect(IOSShortcutValidator.validateDigitModifiers(
             .command,
             replacing: .engineDigits(.primary),
-            settings: settings,
+            appShortcuts: bindings,
             actions: [action],
             engines: [engine]
         ) != nil)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init(IOSHardwareKeyboardSettings.rightArrowInput, modifiers: []),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .modifierRequired)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("x", modifiers: .shift),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .modifierRequired)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("\u{F704}", modifiers: []),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == nil)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("k", modifiers: [.control, .option]),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .systemReserved)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("4", modifiers: [.command, .shift]),
-            replacing: .engine(engine.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .systemReserved)
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("l", modifiers: [.command, .option, .shift]),
-            replacing: .action(action.id),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
+        #expect(validate(configuration("\u{F703}", []), replacing: .engine(engine.id))
+            == .modifierRequired)
+        #expect(validate(configuration("x", .shift), replacing: .engine(engine.id))
+            == .modifierRequired)
+        #expect(validate(configuration("\u{F704}", []), replacing: .engine(engine.id)) == nil)
+        #expect(validate(configuration("k", [.control, .option]), replacing: .engine(engine.id))
+            == .systemReserved)
+        #expect(validate(configuration("4", [.command, .shift]), replacing: .engine(engine.id))
+            == .systemReserved)
+        #expect(validate(
+            configuration("l", [.command, .option, .shift]),
+            replacing: .action(action.id)
         ) == .duplicate("Lock All Protected Engines"))
-        #expect(IOSKeyboardShortcutValidator.validate(
-            .init("k", modifiers: [.command, .option, .shift]),
-            replacing: .command(.lockCurrentEngine, .primary),
-            settings: settings,
-            actions: [action],
-            engines: [engine]
-        ) == .duplicate("Lock All Protected Engines"))
+        #expect(validate(
+            configuration("k", [.command, .option, .shift]),
+            replacing: .appShortcut(.lockCurrentEngine, .primary)
+        ) == .requiresNoShift)
     }
 
-    @Test func keyboardDetectionIsProgressiveAndPersistsAfterDisconnect() throws {
+    @Test func keyboardConnectionIsReportedWithoutPersistingDetection() throws {
         let fixture = try KeyboardFixture()
         defer { fixture.remove() }
         let monitor = TestHardwareKeyboardMonitor(isConnected: false)
         let environment = fixture.makeEnvironment(monitor: monitor)
 
         #expect(!environment.isHardwareKeyboardConnected)
-        #expect(!environment.iosHardwareKeyboardSettings.hasSeenHardwareKeyboard)
 
         monitor.setConnected(true)
         #expect(environment.isHardwareKeyboardConnected)
-        #expect(environment.iosHardwareKeyboardSettings.hasSeenHardwareKeyboard)
 
         monitor.setConnected(false)
         #expect(!environment.isHardwareKeyboardConnected)
-        #expect(environment.iosHardwareKeyboardSettings.hasSeenHardwareKeyboard)
-
-        let reloaded = fixture.makeEnvironment(
-            monitor: TestHardwareKeyboardMonitor(isConnected: false)
-        )
-        #expect(reloaded.iosHardwareKeyboardSettings.hasSeenHardwareKeyboard)
-        #expect(!reloaded.isHardwareKeyboardConnected)
     }
 
     @Test func initiallyConnectedKeyboardIsDetectedWithoutWaitingForNotification() throws {
@@ -199,10 +129,9 @@ struct IOSKeyboardAndIntentTests {
         )
 
         #expect(environment.isHardwareKeyboardConnected)
-        #expect(environment.iosHardwareKeyboardSettings.hasSeenHardwareKeyboard)
     }
 
-    @Test func iosSavePreservesNestedMacShortcutsAndPrunesOrphans() throws {
+    @Test func iosSavePreservesMacOnlyShortcutFieldsAndUnknownKeys() throws {
         let fixture = try KeyboardFixture()
         defer { fixture.remove() }
         let service = makeService()
@@ -230,10 +159,6 @@ struct IOSKeyboardAndIntentTests {
         let environment = fixture.makeEnvironment(
             monitor: TestHardwareKeyboardMonitor(isConnected: false)
         )
-        environment.iosHardwareKeyboardSettings.engineBindings[service.id] =
-            IOSKeyboardShortcutOverride(.init("e", modifiers: .command))
-        environment.iosHardwareKeyboardSettings.actionBindings[action.id] =
-            IOSKeyboardShortcutOverride(.init("a", modifiers: .command))
         #expect(environment.save())
 
         let saved = try jsonObject(at: fixture.settingsURL)
@@ -251,16 +176,264 @@ struct IOSKeyboardAndIntentTests {
             "keyCode": 42,
             "modifierFlags": 1
         ])
-        #expect(saved["appShortcuts"] as? [String: Any] != nil)
+        let savedShortcuts = try #require(saved["appShortcuts"] as? [String: Any])
+        #expect(savedShortcuts["nextSession"] as? [String: Int] == [
+            "keyCode": 124,
+            "modifierFlags": 9
+        ])
         #expect(saved["futureMacField"] as? [String: Any] != nil)
         let firstSave = try Data(contentsOf: fixture.settingsURL)
         #expect(environment.save())
         #expect(try Data(contentsOf: fixture.settingsURL) == firstSave)
+    }
 
-        environment.removeAction(id: action.id)
-        environment.removeService(service.id)
-        #expect(environment.iosHardwareKeyboardSettings.actionBindings[action.id] == nil)
-        #expect(environment.iosHardwareKeyboardSettings.engineBindings[service.id] == nil)
+    @Test func derivedAlternateDigitModifiersStayInSyncAcrossPlatforms() throws {
+        let fixture = try KeyboardFixture()
+        defer { fixture.remove() }
+        let service = makeService()
+        var object = try jsonObject(
+            from: PersistedSettings(services: [service])
+        )
+        object["appShortcuts"] = [
+            "sessionDigitsModifiers": ShortcutModifiers.command.rawValue,
+            "sessionDigitsAlternateModifiers": ShortcutModifiers.option.rawValue
+        ]
+        object["sessionDigitsAlternateModifiers"] = ShortcutModifiers.shift.rawValue
+        try writeJSON(object, to: fixture.settingsURL)
+
+        let environment = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+        // The top-level key is the explicit value macOS has always preferred.
+        #expect(environment.appShortcuts.sessionDigitsAlternateModifiers
+            == ShortcutModifiers.shift.rawValue)
+
+        environment.updateAppShortcuts {
+            $0.sessionDigitsAlternateModifiers = ShortcutModifiers.control.rawValue
+        }
+
+        let saved = try jsonObject(at: fixture.settingsURL)
+        let savedShortcuts = try #require(saved["appShortcuts"] as? [String: Any])
+        #expect(savedShortcuts["sessionDigitsAlternateModifiers"] as? Int
+            == Int(ShortcutModifiers.control.rawValue))
+        #expect(saved["sessionDigitsAlternateModifiers"] as? Int
+            == Int(ShortcutModifiers.control.rawValue))
+
+        let reloaded = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+        #expect(reloaded.appShortcuts.sessionDigitsAlternateModifiers
+            == ShortcutModifiers.control.rawValue)
+    }
+
+    @Test func derivedAlternateDigitModifiersApplyWithoutBindingsStruct() throws {
+        let fixture = try KeyboardFixture()
+        defer { fixture.remove() }
+        let service = makeService()
+        var object = try jsonObject(
+            from: PersistedSettings(services: [service])
+        )
+        object["sessionDigitsAlternateModifiers"] = ShortcutModifiers.shift.rawValue
+        try writeJSON(object, to: fixture.settingsURL)
+
+        let environment = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+        #expect(environment.appShortcuts.sessionDigitsAlternateModifiers
+            == ShortcutModifiers.shift.rawValue)
+        #expect(environment.appShortcuts.nextSession
+            == AppShortcutBindings.defaults.nextSession)
+    }
+
+    @Test func retiredIOSKeyboardPayloadFillsSharedShortcutFields() throws {
+        let fixture = try KeyboardFixture()
+        defer { fixture.remove() }
+        let service = makeService()
+        let action = CustomAction(id: UUID(), name: "Action")
+        var object = try jsonObject(
+            from: PersistedSettings(services: [service], customActions: [action])
+        )
+        object["iosHardwareKeyboardSettings"] = legacyKeyboardPayload(
+            commandBindings: [
+                "nextSession",
+                [
+                    "primary": legacyShortcut("\u{F703}", legacyCommand | legacyOption),
+                    "alternate": legacyShortcut("\u{F702}", legacyCommand | legacyShift)
+                ]
+            ],
+            sessionDigitModifiers: [
+                "primary": legacyCommand | legacyControl,
+                "alternate": legacyCommand
+            ],
+            engineDigitModifiers: ["primary": legacyCommand | legacyOption],
+            actionBindings: [
+                action.id.uuidString,
+                ["shortcut": legacyShortcut("a", legacyCommand | legacyShift)]
+            ],
+            engineBindings: [
+                service.id.uuidString,
+                ["shortcut": legacyShortcut("e", legacyCommand | legacyControl)]
+            ]
+        )
+        try writeJSON(object, to: fixture.settingsURL)
+
+        let environment = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+
+        #expect(environment.appShortcuts.nextSession
+            == configuration("\u{F703}", [.command, .option]))
+        #expect(environment.appShortcuts.alternateNextSession
+            == configuration("\u{F702}", [.command, .shift]))
+        #expect(environment.appShortcuts.nextService
+            == configuration("\u{F703}", [.command, .control]))
+        #expect(environment.appShortcuts.sessionDigitsModifiers
+            == ShortcutModifiers([.command, .control]).rawValue)
+        #expect(environment.appShortcuts.sessionDigitsAlternateModifiers
+            == ShortcutModifiers.command.rawValue)
+        #expect(environment.appShortcuts.serviceDigitsPrimaryModifiers
+            == ShortcutModifiers([.command, .option]).rawValue)
+        #expect(environment.services.first?.activationShortcut
+            == configuration("e", [.command, .control]))
+        #expect(environment.customActions.first(where: { $0.id == action.id })?.shortcut
+            == configuration("a", [.command, .shift]))
+
+        #expect(environment.save())
+        let saved = try jsonObject(at: fixture.settingsURL)
+        #expect(saved["iosHardwareKeyboardSettings"] == nil)
+
+        let reloaded = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+        #expect(reloaded.appShortcuts.nextSession
+            == configuration("\u{F703}", [.command, .option]))
+        #expect(reloaded.services.first?.activationShortcut
+            == configuration("e", [.command, .control]))
+        #expect(reloaded.customActions.first(where: { $0.id == action.id })?.shortcut
+            == configuration("a", [.command, .shift]))
+    }
+
+    @Test func retiredPayloadKeepsActionsStoredWithoutShortcutCleared() throws {
+        let fixture = try KeyboardFixture()
+        defer { fixture.remove() }
+        let cleared = CustomAction(
+            id: DefaultEngineDefinitions.shareActionID,
+            name: "Share"
+        )
+        var object = try jsonObject(
+            from: PersistedSettings(services: [], customActions: [cleared])
+        )
+        object["iosHardwareKeyboardSettings"] = legacyKeyboardPayload(
+            actionBindings: [
+                cleared.id.uuidString,
+                [String: Any]()
+            ]
+        )
+        try writeJSON(object, to: fixture.settingsURL)
+
+        let environment = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+
+        #expect(environment.customActions.first(where: { $0.id == cleared.id })?.shortcut == nil)
+    }
+
+    @Test func currentSharedShortcutsWinOverRetiredPayload() throws {
+        let fixture = try KeyboardFixture()
+        defer { fixture.remove() }
+        let service = makeService()
+        let action = CustomAction(id: UUID(), name: "Action")
+        var persisted = PersistedSettings(services: [service], customActions: [action])
+        var bindings = AppShortcutBindings.defaults
+        bindings.nextSession = configuration("j", .command)
+        persisted.appShortcuts = bindings
+        var object = try jsonObject(from: persisted)
+        object["iosHardwareKeyboardSettings"] = legacyKeyboardPayload(
+            commandBindings: [
+                "nextSession",
+                ["primary": legacyShortcut("\u{F703}", legacyCommand)]
+            ],
+            actionBindings: [
+                action.id.uuidString,
+                ["shortcut": legacyShortcut("a", legacyCommand)]
+            ],
+            engineBindings: [
+                service.id.uuidString,
+                ["shortcut": legacyShortcut("e", legacyCommand)]
+            ]
+        )
+        try writeJSON(object, to: fixture.settingsURL)
+
+        let environment = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+
+        #expect(environment.appShortcuts.nextSession == configuration("j", .command))
+        #expect(environment.appShortcuts.sessionDigitsModifiers
+            == ShortcutModifiers.command.rawValue)
+        #expect(environment.services.first?.activationShortcut
+            == configuration("e", .command))
+        #expect(environment.customActions.first(where: { $0.id == action.id })?.shortcut
+            == configuration("a", .command))
+    }
+
+    @Test func uninterpretableRetiredKeyboardPayloadSurvivesVerbatim() throws {
+        let fixture = try KeyboardFixture()
+        defer { fixture.remove() }
+        let service = makeService()
+        var object = try jsonObject(from: PersistedSettings(services: [service]))
+        let payload = legacyKeyboardPayload(
+            version: 2,
+            commandBindings: [
+                "nextSession",
+                ["primary": legacyShortcut("\u{F703}", legacyCommand)]
+            ],
+            engineBindings: [
+                service.id.uuidString,
+                ["shortcut": legacyShortcut("e", legacyCommand)]
+            ]
+        )
+        object["iosHardwareKeyboardSettings"] = payload
+        try writeJSON(object, to: fixture.settingsURL)
+
+        let environment = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+
+        #expect(environment.appShortcuts == .defaults)
+        #expect(environment.services.first?.activationShortcut == nil)
+        #expect(environment.save())
+        let saved = try jsonObject(at: fixture.settingsURL)
+        #expect(try canonicalJSON(saved["iosHardwareKeyboardSettings"]) == canonicalJSON(payload))
+    }
+
+    @Test func unmappableRetiredShortcutKeepsTheWholePayload() throws {
+        let fixture = try KeyboardFixture()
+        defer { fixture.remove() }
+        let service = makeService()
+        var object = try jsonObject(from: PersistedSettings(services: [service]))
+        let payload = legacyKeyboardPayload(
+            commandBindings: [
+                "nextSession",
+                ["primary": legacyShortcut("☃", legacyCommand)]
+            ],
+            engineBindings: [
+                service.id.uuidString,
+                ["shortcut": legacyShortcut("e", legacyCommand)]
+            ]
+        )
+        object["iosHardwareKeyboardSettings"] = payload
+        try writeJSON(object, to: fixture.settingsURL)
+
+        let environment = fixture.makeEnvironment(
+            monitor: TestHardwareKeyboardMonitor(isConnected: false)
+        )
+
+        #expect(environment.appShortcuts == .defaults)
+        #expect(environment.services.first?.activationShortcut == nil)
+        #expect(environment.save())
+        let saved = try jsonObject(at: fixture.settingsURL)
+        #expect(try canonicalJSON(saved["iosHardwareKeyboardSettings"]) == canonicalJSON(payload))
     }
 
     @Test func sessionAndEngineCommandsMapDigitsAndWrap() async throws {
@@ -588,6 +761,23 @@ struct IOSKeyboardAndIntentTests {
         #expect(LockEngineIntent().scope == .current)
     }
 
+    private func configuration(
+        _ character: String,
+        _ modifiers: ShortcutModifiers
+    ) -> HotkeyConfiguration {
+        HotkeyConfiguration(
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: character),
+            modifierFlags: modifiers.rawValue
+        )
+    }
+
+    private func actionShortcut(
+        _ id: UUID,
+        in actions: [CustomAction]
+    ) -> HotkeyConfiguration? {
+        actions.first(where: { $0.id == id })?.shortcut
+    }
+
     private func makeService(
         name: String = "Test",
         url: String = "https://example.com"
@@ -715,4 +905,40 @@ private func jsonObject(at url: URL) throws -> [String: Any] {
 private func writeJSON(_ object: [String: Any], to url: URL) throws {
     try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         .write(to: url, options: .atomic)
+}
+
+private let legacyCommand = 1 << 0
+private let legacyOption = 1 << 1
+private let legacyControl = 1 << 2
+private let legacyShift = 1 << 3
+
+private func legacyShortcut(_ input: String, _ modifiers: Int) -> [String: Any] {
+    ["input": input, "modifiers": modifiers]
+}
+
+private func legacyKeyboardPayload(
+    version: Int = 1,
+    commandBindings: [Any]? = nil,
+    sessionDigitModifiers: [String: Any] = ["primary": legacyCommand],
+    engineDigitModifiers: [String: Any] = ["primary": legacyCommand | legacyControl],
+    actionBindings: [Any] = [],
+    engineBindings: [Any] = []
+) -> [String: Any] {
+    var payload: [String: Any] = [
+        "hasSeenHardwareKeyboard": true,
+        "sessionDigitModifiers": sessionDigitModifiers,
+        "engineDigitModifiers": engineDigitModifiers,
+        "actionBindings": actionBindings,
+        "engineBindings": engineBindings
+    ]
+    payload["version"] = version
+    if let commandBindings {
+        payload["commandBindings"] = commandBindings
+    }
+    return payload
+}
+
+private func canonicalJSON(_ value: Any?) throws -> Data? {
+    guard let value else { return nil }
+    return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
 }

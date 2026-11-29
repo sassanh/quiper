@@ -53,6 +53,7 @@ struct SettingsView: View {
                 actionsSection
                 promptHistorySection
                 behaviorSection
+                keyboardSection
                 privacySection
                 appearanceSection
                 configSection
@@ -459,24 +460,31 @@ struct SettingsView: View {
             Toggle("Automatically Switch Engine", isOn: $environment.automaticallySwitchEngineOnLastSessionClose)
             Toggle("Auto-Create Session on Empty Engine", isOn: $environment.autoCreateSessionOnEmptyEngineActivation)
             Toggle("Purge Dangling Web Data", isOn: $environment.shouldPurgeDanglingWebData)
-            if environment.iosHardwareKeyboardSettings.hasSeenHardwareKeyboard {
-                NavigationLink {
-                    HardwareKeyboardSettingsView()
-                        .environmentObject(environment)
-                } label: {
-                    HStack {
-                        Label("Hardware Keyboard", systemImage: "keyboard")
-                        Spacer()
-                        Text(environment.isHardwareKeyboardConnected ? "Connected" : "Not Connected")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityIdentifier("hardware-keyboard-settings")
-            }
         } header: {
             Text("Behavior")
         } footer: {
             Text("Closing the last session of an engine switches to the nearest engine with sessions. Tabs reopen on launch unless Tab Survival is set to Never Restore.")
+        }
+    }
+
+    private var keyboardSection: some View {
+        Section {
+            NavigationLink {
+                KeyboardShortcutsView()
+                    .environmentObject(environment)
+            } label: {
+                HStack {
+                    Label("Keyboard Shortcuts", systemImage: "keyboard")
+                    Spacer()
+                    Text(environment.isHardwareKeyboardConnected ? "Connected" : "Not Connected")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("keyboard-shortcuts-settings")
+        } header: {
+            Text("Keyboard")
+        } footer: {
+            Text("Move between sessions and engines, select them directly, and see the commands that are always available.")
         }
     }
 
@@ -689,6 +697,7 @@ struct EngineEditView: View {
     @State private var showingPinnedToSingleConfirmation = false
     @State private var isFetchingIcon = false
     @State private var protectionDisclosure: ProtectionDisclosure?
+    @State private var validationMessage: String?
     @Environment(\.dismiss) private var dismiss
 
     private var engineTypeBinding: Binding<EngineType> {
@@ -881,6 +890,7 @@ struct EngineEditView: View {
                 Text("Inject custom CSS into this engine's pages to adjust colors, fonts, or hide unwanted UI, or follow Quiper's bundled stylesheet for the engine.")
             }
             }
+            shortcutSection
             securitySection
         }
         .navigationTitle(service.name)
@@ -948,6 +958,13 @@ struct EngineEditView: View {
         } message: {
             Text(pinnedToSingleConfirmationMessage)
         }
+        .alert("Shortcut Unavailable", isPresented: validationMessagePresented) {
+            Button("OK", role: .cancel) {
+                validationMessage = nil
+            }
+        } message: {
+            Text(validationMessage ?? "Choose a different shortcut.")
+        }
         .sheet(item: $protectionDisclosure) { disclosure in
             EngineProtectionDisclosureView(
                 enabling: disclosure.enabling,
@@ -971,6 +988,32 @@ struct EngineEditView: View {
             if environment.isServiceLocked(service.id) {
                 syncFromEnvironment()
             }
+        }
+    }
+
+    @ViewBuilder
+    private var shortcutSection: some View {
+        Section {
+            HStack {
+                Text("Activation Shortcut")
+                Spacer()
+                ShortcutRecorderButton(
+                    recorderID: "engine-\(service.id)",
+                    label: "Activation Shortcut",
+                    configuration: service.activationShortcut
+                ) { configuration in
+                    setActivationShortcut(configuration)
+                }
+            }
+            if let conflict = environment.shortcutResolution.inactiveConflict(for: .engine(service.id)) {
+                Text(conflict.localizedDescription)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Shortcut")
+        } footer: {
+            Text("Opens this engine from anywhere in Quiper.")
         }
     }
 
@@ -1046,6 +1089,31 @@ struct EngineEditView: View {
         guard let updated = environment.services.first(where: { $0.id == service.id }) else { return }
         service = updated
         originalService = updated
+    }
+
+    private func setActivationShortcut(_ configuration: HotkeyConfiguration?) {
+        guard let configuration, !configuration.isDisabled else {
+            service.activationShortcut = nil
+            return
+        }
+        if let issue = IOSShortcutValidator.validate(
+            configuration,
+            replacing: .engine(service.id),
+            appShortcuts: environment.appShortcuts,
+            actions: environment.customActions,
+            engines: environment.services
+        ) {
+            validationMessage = issue.localizedDescription
+            return
+        }
+        service.activationShortcut = configuration
+    }
+
+    private var validationMessagePresented: Binding<Bool> {
+        Binding(
+            get: { validationMessage != nil },
+            set: { if !$0 { validationMessage = nil } }
+        )
     }
 
     private var iconSourceURL: String {
@@ -1165,22 +1233,70 @@ struct ActionEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var action: CustomAction
     @State private var originalName: String
+    @State private var originalShortcut: HotkeyConfiguration?
     @State private var showingDiscardConfirmation = false
     @State private var showingDeleteConfirmation = false
+    @State private var validationMessage: String?
 
     init(action: CustomAction) {
         _action = State(initialValue: action)
         _originalName = State(initialValue: action.name)
+        _originalShortcut = State(initialValue: action.shortcut)
     }
 
     private var isDirty: Bool {
-        action.name != originalName
+        action.name != originalName || action.shortcut != originalShortcut
+    }
+
+    private var validationMessagePresented: Binding<Bool> {
+        Binding(
+            get: { validationMessage != nil },
+            set: { if !$0 { validationMessage = nil } }
+        )
+    }
+
+    private func setShortcut(_ configuration: HotkeyConfiguration?) {
+        guard let configuration, !configuration.isDisabled else {
+            action.shortcut = nil
+            return
+        }
+        if let issue = IOSShortcutValidator.validate(
+            configuration,
+            replacing: .action(action.id),
+            appShortcuts: environment.appShortcuts,
+            actions: environment.customActions,
+            engines: environment.services
+        ) {
+            validationMessage = issue.localizedDescription
+            return
+        }
+        action.shortcut = configuration
     }
 
     var body: some View {
         Form {
             Section("Details") {
                 TextField("Name", text: $action.name)
+            }
+            Section {
+                HStack {
+                    Text("Keyboard Shortcut")
+                    Spacer()
+                    ShortcutRecorderButton(
+                        recorderID: "action-\(action.id)",
+                        label: "Keyboard Shortcut",
+                        configuration: action.shortcut
+                    ) { configuration in
+                        setShortcut(configuration)
+                    }
+                }
+                if let conflict = environment.shortcutResolution.inactiveConflict(for: .action(action.id)) {
+                    Text(conflict.localizedDescription)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("Runs this action from any engine.")
             }
             Section {
                 ForEach(environment.services) { service in
@@ -1229,12 +1345,23 @@ struct ActionEditView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Save") {
-                    environment.renameAction(id: action.id, name: action.name)
+                    environment.updateAction(
+                        id: action.id,
+                        name: action.name,
+                        shortcut: action.shortcut
+                    )
                     dismiss()
                 }
                 .font(.body.weight(.semibold))
                 .disabled(!isDirty)
             }
+        }
+        .alert("Shortcut Unavailable", isPresented: validationMessagePresented) {
+            Button("OK", role: .cancel) {
+                validationMessage = nil
+            }
+        } message: {
+            Text(validationMessage ?? "Choose a different shortcut.")
         }
         .alert(
             "Delete \(action.name.isEmpty ? "Action" : action.name)?",

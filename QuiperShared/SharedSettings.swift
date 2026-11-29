@@ -358,9 +358,7 @@ struct PersistedSettings: Codable {
     var customActions: [CustomAction]?
     var updatePreferences: UpdatePreferences?
     var serviceZoomLevels: [UUID: Double]?
-    #if os(macOS)
     var appShortcuts: AppShortcutBindings?
-    #endif
     var sessionDigitsAlternateModifiers: UInt?
     var dockVisibility: DockVisibility?
     var engineSelectorDisplayMode: SelectorDisplayMode?
@@ -406,17 +404,26 @@ struct PersistedSettings: Codable {
     /// default browser; nil means Safari.
     var defaultBrowserFallbackBundleIdentifier: String?
     #endif
-    var iosHardwareKeyboardSettings: IOSHardwareKeyboardSettings?
+    /// The retired iPadOS keyboard payload exactly as it was stored, kept only
+    /// when this build cannot fold it into the shared shortcut fields: an
+    /// unrecognized version or a shape a newer build may define. Encoding it
+    /// back unchanged keeps a newer build's data intact. A payload this build
+    /// can fold is dropped after the fold.
+    var iosHardwareKeyboardSettings: JSONValue?
     var quiperVersion: String?
     var version: Int? = 1
     private(set) var didDecodeLegacySelectorDisplayMode = false
     private(set) var didDecodeLegacyServiceIdentifiers = false
+    /// True when a retired iPadOS keyboard payload was present but this build
+    /// could not fold it. The payload stays in `iosHardwareKeyboardSettings`.
+    private(set) var didFailToFoldLegacyIOSKeyboardSettings = false
 
     enum CodingKeys: String, CodingKey {
         case services, customActions, updatePreferences, serviceZoomLevels
         #if os(macOS)
-        case hotkey, appShortcuts, defaultBrowserFallbackBundleIdentifier
+        case hotkey, defaultBrowserFallbackBundleIdentifier
         #endif
+        case appShortcuts
         case sessionDigitsAlternateModifiers, dockVisibility
         case engineSelectorDisplayMode, sessionSelectorDisplayMode, topBarVisibility
         case dragAreaPosition, showHiddenBarOnModifiers, windowAppearance, colorScheme, version
@@ -503,7 +510,7 @@ struct PersistedSettings: Codable {
          askWhereToSaveDownloads: Bool? = nil,
          blockAdsAndTrackers: Bool? = nil,
          defaultBrowserFallbackBundleIdentifier: String? = nil,
-         iosHardwareKeyboardSettings: IOSHardwareKeyboardSettings? = nil,
+         iosHardwareKeyboardSettings: JSONValue? = nil,
          quiperVersion: String? = nil,
          version: Int? = 1) {
         self.services = services
@@ -559,6 +566,7 @@ struct PersistedSettings: Codable {
          customActions: [CustomAction]? = nil,
          updatePreferences: UpdatePreferences? = nil,
          serviceZoomLevels: [UUID: Double]? = nil,
+         appShortcuts: AppShortcutBindings? = nil,
          sessionDigitsAlternateModifiers: UInt? = nil,
          dockVisibility: DockVisibility? = nil,
          engineSelectorDisplayMode: SelectorDisplayMode? = nil,
@@ -596,13 +604,14 @@ struct PersistedSettings: Codable {
          globalEngineDigitShortcutsEnabled: Bool? = nil,
          askWhereToSaveDownloads: Bool? = nil,
          blockAdsAndTrackers: Bool? = nil,
-         iosHardwareKeyboardSettings: IOSHardwareKeyboardSettings? = nil,
+         iosHardwareKeyboardSettings: JSONValue? = nil,
          quiperVersion: String? = nil,
          version: Int? = 1) {
         self.services = services
         self.customActions = customActions
         self.updatePreferences = updatePreferences
         self.serviceZoomLevels = serviceZoomLevels
+        self.appShortcuts = appShortcuts
         self.sessionDigitsAlternateModifiers = sessionDigitsAlternateModifiers
         self.dockVisibility = dockVisibility
         self.engineSelectorDisplayMode = engineSelectorDisplayMode
@@ -682,9 +691,7 @@ struct PersistedSettings: Codable {
             // Treat any unparseable value as empty to keep the file readable.
             serviceZoomLevels = [:]
         }
-        #if os(macOS)
         appShortcuts = try container.decodeIfPresent(AppShortcutBindings.self, forKey: .appShortcuts)
-        #endif
         sessionDigitsAlternateModifiers = try container.decodeIfPresent(UInt.self, forKey: .sessionDigitsAlternateModifiers)
         dockVisibility = try container.decodeIfPresent(DockVisibility.self, forKey: .dockVisibility)
         let decodedEngineSelectorDisplayMode =
@@ -759,12 +766,51 @@ struct PersistedSettings: Codable {
             forKey: .defaultBrowserFallbackBundleIdentifier
         )
         #endif
-        iosHardwareKeyboardSettings = try container.decodeIfPresent(
-            IOSHardwareKeyboardSettings.self,
+        let storedLegacyKeyboardSettings = try container.decodeIfPresent(
+            JSONValue.self,
             forKey: .iosHardwareKeyboardSettings
         )
+        iosHardwareKeyboardSettings = storedLegacyKeyboardSettings
+        if let storedLegacyKeyboardSettings {
+            if let folded = LegacyIOSHardwareKeyboardSettings.fold(storedLegacyKeyboardSettings) {
+                foldLegacyIOSKeyboardSettings(folded)
+                iosHardwareKeyboardSettings = nil
+            } else {
+                didFailToFoldLegacyIOSKeyboardSettings = true
+            }
+        }
+        // The top-level alternate-digit modifiers predate the shared bindings
+        // struct. macOS has always let that explicit value win over the
+        // struct's copy, so apply it here for both platforms rather than only
+        // on the Mac load path. Without a struct, the other bindings take
+        // their defaults, exactly as the Mac's bindings row does.
+        if let alternate = sessionDigitsAlternateModifiers {
+            var shortcuts = appShortcuts ?? .defaults
+            shortcuts.sessionDigitsAlternateModifiers = alternate
+            appShortcuts = shortcuts
+        }
         quiperVersion = try container.decodeIfPresent(String.self, forKey: .quiperVersion)
         version = try container.decodeIfPresent(Int.self, forKey: .version)
+    }
+
+    /// Fills only the shared shortcut fields the document leaves empty. Values
+    /// written by either current platform win; the retired iPadOS payload exists
+    /// to fill what those fields never carried.
+    private mutating func foldLegacyIOSKeyboardSettings(
+        _ folded: LegacyIOSHardwareKeyboardSettings.FoldedShortcuts
+    ) {
+        if appShortcuts == nil {
+            appShortcuts = folded.appShortcuts
+        }
+        if var actions = customActions {
+            for index in actions.indices where actions[index].shortcut == nil {
+                actions[index].shortcut = folded.actionShortcuts[actions[index].id]
+            }
+            customActions = actions
+        }
+        for index in services.indices where services[index].activationShortcut == nil {
+            services[index].activationShortcut = folded.engineShortcuts[services[index].id]
+        }
     }
 }
 

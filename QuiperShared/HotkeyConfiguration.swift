@@ -1,16 +1,20 @@
 #if os(macOS)
 import AppKit
+#endif
 
 /// The payload of a keyboard shortcut — the key with its modifiers — as it
-/// travels through settings. The listener machinery that registers it with
-/// macOS lives in the app's `HotkeyManager`, which exposes this type under
-/// its historical name `HotkeyManager.Configuration`.
-struct HotkeyConfiguration: Codable, Equatable {
+/// travels through settings.
+///
+/// The key is a Carbon virtual key code, which names the same physical key on
+/// macOS and iPadOS. `ShortcutKeyMap` translates it to the character and HID
+/// usage each platform needs. The modifier bits are the ones both
+/// `NSEvent.ModifierFlags` and `UIKeyModifierFlags` use.
+struct HotkeyConfiguration: Codable, Equatable, Sendable {
     var keyCode: UInt32
     var modifierFlags: UInt
 
-    var cocoaFlags: NSEvent.ModifierFlags {
-        NSEvent.ModifierFlags(rawValue: modifierFlags)
+    var modifiers: ShortcutModifiers {
+        ShortcutModifiers(rawValue: modifierFlags).supportedBits
     }
 
     var isDisabled: Bool {
@@ -30,6 +34,13 @@ struct HotkeyConfiguration: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case keyCode, modifierFlags
+    }
+}
+
+#if os(macOS)
+extension HotkeyConfiguration {
+    var cocoaFlags: NSEvent.ModifierFlags {
+        NSEvent.ModifierFlags(rawValue: modifierFlags)
     }
 }
 #endif

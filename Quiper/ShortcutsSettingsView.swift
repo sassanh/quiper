@@ -12,12 +12,14 @@ struct KeyBindingsSettingsView: View {
     var appController: AppController?
 
     var body: some View {
+        let resolution = ShortcutValidator.resolution()
         VStack(alignment: .leading, spacing: 16) {
             List {
                 Section("Custom Actions") {
                     ForEach(Array(settings.customActions.indices), id: \.self) { index in
                         ActionRow(
                             action: $settings.customActions[index],
+                            statusMessage: actionStatus(for: settings.customActions[index], in: resolution),
                             onRecord: { recordShortcut(for: settings.customActions[index].id) },
                             onClear: { clearShortcut(for: settings.customActions[index].id) },
                             onDelete: { confirmDeletion(for: settings.customActions[index]) }
@@ -128,6 +130,7 @@ struct KeyBindingsSettingsView: View {
                         AppShortcutRow(
                             title: title(for: key),
                             detail: detail(for: key),
+                            statusMessage: appShortcutStatus(for: key, in: resolution),
                             primaryValue: ShortcutFormatter.string(for: primary),
                             alternateValue: alternate.map { ShortcutFormatter.string(for: $0) } ?? "Disabled",
                             onRecordPrimary: { recordAppShortcut(key, slot: .primary) },
@@ -144,6 +147,10 @@ struct KeyBindingsSettingsView: View {
                     DigitModifierRow(
                         title: "Go to session 1–10",
                         detail: "Modifier + number picks a session slot (1–0).",
+                        statusMessage: digitStatus(
+                            for: [.sessionDigits(.primary), .sessionDigits(.alternate)],
+                            in: resolution
+                        ),
                         primaryValue: modifierDisplay(rawModifiers: settings.appShortcutBindings.sessionDigitsModifiers, digitLabel: "1–0"),
                         alternateValue: modifierDisplay(rawModifiers: settings.appShortcutBindings.sessionDigitsAlternateModifiers, digitLabel: "1–0"),
                         onRecordPrimary: { recordModifierCapture(.sessionDigits, slot: .primary) },
@@ -159,6 +166,10 @@ struct KeyBindingsSettingsView: View {
                     DigitModifierRow(
                         title: "Go to engine 1–10",
                         detail: "Modifier + number selects an engine slot (1–10).",
+                        statusMessage: digitStatus(
+                            for: [.engineDigits(.primary), .engineDigits(.alternate)],
+                            in: resolution
+                        ),
                         primaryValue: modifierDisplay(rawModifiers: settings.appShortcutBindings.serviceDigitsPrimaryModifiers, digitLabel: "1–0"),
                         alternateValue: modifierDisplay(rawModifiers: settings.appShortcutBindings.serviceDigitsSecondaryModifiers, digitLabel: "1–0"),
                         onRecordPrimary: { recordModifierCapture(.serviceDigitsPrimary, slot: .primary) },
@@ -172,7 +183,7 @@ struct KeyBindingsSettingsView: View {
                     )
                 }
 
-                serviceHotkeysSection
+                serviceHotkeysSection(resolution)
             }
             .contentMargins(16)
             .accessibilityIdentifier("ShortcutsList")
@@ -238,6 +249,8 @@ struct KeyBindingsSettingsView: View {
             shortcutState.updateMessage(update)
         }, onFinish: {
             shortcutState.cancel()
+        }, reservedActionCheck: { configuration in
+            ShortcutValidator.conflict(for: configuration, replacing: .globalShortcut)
         }, completion: { configuration in
             if let configuration {
                 settings.hotkeyConfiguration = configuration
@@ -320,10 +333,8 @@ struct KeyBindingsSettingsView: View {
             shortcutState.updateMessage(update)
         }, onFinish: {
             shortcutState.cancel()
-        }, reservedActionCheck: { config in
-            let modifiers = NSEvent.ModifierFlags(rawValue: config.modifierFlags)
-            let keyCode = UInt16(config.keyCode)
-            return ShortcutValidator.reservedActionName(modifiers: modifiers, keyCode: keyCode, excludingActionId: id)
+        }, reservedActionCheck: { configuration in
+            ShortcutValidator.conflict(for: configuration, replacing: .action(id))
         }, completion: { configuration in
             if let configuration, let index = settings.customActions.firstIndex(where: { $0.id == id }) {
                 settings.customActions[index].shortcut = configuration
@@ -366,10 +377,16 @@ struct KeyBindingsSettingsView: View {
     }
 
     private func recordAppShortcut(_ key: AppShortcutBindings.Key, slot: CaptureSlot) {
+        let target = ShortcutTarget.appShortcut(
+            key,
+            slot == .primary ? .primary : .alternate
+        )
         let session = StandardShortcutSession(onUpdate: { update in
             shortcutState.updateMessage(update)
         }, onFinish: {
             shortcutState.cancel()
+        }, reservedActionCheck: { configuration in
+            ShortcutValidator.conflict(for: configuration, replacing: target)
         }, completion: { configuration in
             if let configuration {
                 switch slot {
@@ -519,6 +536,8 @@ struct KeyBindingsSettingsView: View {
             shortcutState.cancel()
         }, configurationInterception: { configuration in
             interceptGlobalDigitShortcut(configuration, for: serviceID)
+        }, reservedActionCheck: { configuration in
+            ShortcutValidator.conflict(for: configuration, replacing: .engine(serviceID))
         }, completion: { configuration in
             if let configuration, let index = settings.services.firstIndex(where: { $0.id == serviceID }) {
                 settings.services[index].activationShortcut = configuration
@@ -552,7 +571,7 @@ struct KeyBindingsSettingsView: View {
     }
     
     @ViewBuilder
-    private var serviceHotkeysSection: some View {
+    private func serviceHotkeysSection(_ resolution: ShortcutResolution) -> some View {
         if settings.services.isEmpty {
             EmptyView()
         } else {
@@ -578,7 +597,7 @@ struct KeyBindingsSettingsView: View {
                         title: service.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Engine" : service.name,
                         shortcut: service.activationShortcut,
                         globalDigitShortcut: globalDigitShortcut(for: service.id),
-                        statusMessage: activationStatus[service.id] ?? "",
+                        statusMessage: engineStatus(for: service, in: resolution),
                         onTap: { startActivationCapture(for: service.id) },
                         onClear: { clearActivation(for: service.id) },
                         axIdentifier: "recorder_launch_\(service.name)"
@@ -668,16 +687,54 @@ struct KeyBindingsSettingsView: View {
         }
     }
 
+    private func appShortcutStatus(
+        for key: AppShortcutBindings.Key,
+        in resolution: ShortcutResolution
+    ) -> String {
+        let conflicts = [
+            ShortcutTarget.appShortcut(key, .primary),
+            ShortcutTarget.appShortcut(key, .alternate)
+        ].compactMap { resolution.inactiveConflict(for: $0) }
+        return conflicts.first?.localizedDescription ?? ""
+    }
+
+    private func engineStatus(
+        for service: Service,
+        in resolution: ShortcutResolution
+    ) -> String {
+        if let conflict = resolution.inactiveConflict(for: .engine(service.id)) {
+            return conflict.localizedDescription
+        }
+        return activationStatus[service.id] ?? ""
+    }
+
+    private func actionStatus(
+        for action: CustomAction,
+        in resolution: ShortcutResolution
+    ) -> String {
+        resolution
+            .inactiveConflict(for: .action(action.id))?
+            .localizedDescription ?? ""
+    }
+
+    private func digitStatus(
+        for targets: [ShortcutTarget],
+        in resolution: ShortcutResolution
+    ) -> String {
+        let inactive = targets.flatMap { resolution.inactiveAssignments(for: $0) }
+        guard let first = inactive.first else { return "" }
+        if inactive.count == 1 {
+            return "\(first.assignment.title) can't run. \(first.conflict.localizedDescription)"
+        }
+        return "\(inactive.count) shortcuts in this group can't run. \(first.assignment.title): \(first.conflict.localizedDescription)"
+    }
+
     private func modifierDisplay(rawModifiers: UInt?, digitLabel: String) -> String {
         guard let rawModifiers, rawModifiers > 0 else { return "Disabled" }
-        let mods = NSEvent.ModifierFlags(rawValue: rawModifiers)
-        var string = ""
-        if mods.contains(.control) { string += "⌃" }
-        if mods.contains(.option) { string += "⌥" }
-        if mods.contains(.shift) { string += "⇧" }
-        if mods.contains(.command) { string += "⌘" }
-        if string.isEmpty { string = "None" }
-        return "\(string) + \(digitLabel)"
+        let symbols = ShortcutFormatter.modifierSymbols(
+            ShortcutModifiers(rawValue: rawModifiers)
+        )
+        return "\(symbols.isEmpty ? "None" : symbols) + \(digitLabel)"
     }
 
     private func isDigitKey(_ keyCode: UInt16) -> Bool {
@@ -695,6 +752,7 @@ private enum CaptureSlot: Equatable {
 private struct AppShortcutRow: View {
     let title: String
     let detail: String
+    var statusMessage: String = ""
     let primaryValue: String
     let alternateValue: String
     var onRecordPrimary: () -> Void
@@ -707,7 +765,12 @@ private struct AppShortcutRow: View {
     var alternateIdentifier: String?
 
     var body: some View {
-        SettingsLabeledControlRow(title: title, detail: detail, labelWidth: .compact) {
+        SettingsLabeledControlRow(
+            title: title,
+            detail: detail,
+            statusMessage: statusMessage,
+            labelWidth: .compact
+        ) {
             HStack(alignment: .top, spacing: 20) {
                 LabeledShortcutButton(
                     label: "Primary",
@@ -736,6 +799,7 @@ private struct AppShortcutRow: View {
 private struct DigitModifierRow: View {
     let title: String
     let detail: String
+    var statusMessage: String = ""
     let primaryValue: String
     let alternateValue: String
     var onRecordPrimary: () -> Void
@@ -748,7 +812,12 @@ private struct DigitModifierRow: View {
     var alternateIdentifier: String?
 
     var body: some View {
-        SettingsLabeledControlRow(title: title, detail: detail, labelWidth: .compact) {
+        SettingsLabeledControlRow(
+            title: title,
+            detail: detail,
+            statusMessage: statusMessage,
+            labelWidth: .compact
+        ) {
             HStack(alignment: .top, spacing: 20) {
                 LabeledShortcutButton(
                     label: "Primary",
@@ -789,29 +858,37 @@ private enum ShortcutValidatorIsDigitKey {
 
 private struct ActionRow: View {
     @Binding var action: CustomAction
+    var statusMessage: String = ""
     var onRecord: () -> Void
     var onClear: () -> Void
     var onDelete: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            TextField("Action name", text: $action.name)
-                .accessibilityIdentifier(action.name)
-            Spacer()
-            ShortcutButton(
-                text: action.shortcut.map { ShortcutFormatter.string(for: $0) } ?? "Record Shortcut",
-                isPlaceholder: action.shortcut == nil,
-                onTap: onRecord,
-                onClear: action.shortcut != nil ? onClear : nil,
-                onReset: nil,
-                width: 160
-            )
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                TextField("Action name", text: $action.name)
+                    .accessibilityIdentifier(action.name)
+                Spacer()
+                ShortcutButton(
+                    text: action.shortcut.map { ShortcutFormatter.string(for: $0) } ?? "Record Shortcut",
+                    isPlaceholder: action.shortcut == nil,
+                    onTap: onRecord,
+                    onClear: action.shortcut != nil ? onClear : nil,
+                    onReset: nil,
+                    width: 160
+                )
 
-            Button(role: .destructive, action: onDelete) {
-                Image(systemName: "trash")
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("Delete action")
             }
-            .buttonStyle(.borderless)
-            .help("Delete action")
+            if !statusMessage.isEmpty {
+                Text(statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

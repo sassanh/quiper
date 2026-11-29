@@ -44,7 +44,7 @@ final class AppEnvironment: ObservableObject {
             ContentBlockerManager.shared.setEnabled(blockAdsAndTrackers)
         }
     }
-    @Published var iosHardwareKeyboardSettings: IOSHardwareKeyboardSettings = .defaults
+    @Published var appShortcuts: AppShortcutBindings = .defaults
     @Published private(set) var isHardwareKeyboardConnected = false
     @Published private(set) var startupState: StartupState = .loading
     @Published private(set) var unlockedServiceIDs: Set<UUID> = []
@@ -54,6 +54,8 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var needsTemplateActionSyncMigrationPrompt = false
     @Published private(set) var needsIOSOnboarding = false
     private(set) var isRingOverlayActive = false
+    @Published var isLegacyKeyboardFoldNoticePresented = false
+    private var uninterpretedIOSKeyboardPayload: JSONValue?
 
     private let settingsURL: URL
     private let websiteDataStoreManager: any WebsiteDataStoreManaging
@@ -115,36 +117,27 @@ final class AppEnvironment: ObservableObject {
 
     private func handleHardwareKeyboardConnection(_ connected: Bool) {
         isHardwareKeyboardConnected = connected
-        persistHardwareKeyboardSeenIfNeeded()
     }
 
-    private func persistHardwareKeyboardSeenIfNeeded() {
-        guard isHardwareKeyboardConnected,
-              startupState == .ready,
-              case .loaded = settingsDocumentState,
-              !iosHardwareKeyboardSettings.hasSeenHardwareKeyboard else { return }
-        iosHardwareKeyboardSettings.hasSeenHardwareKeyboard = true
-        _ = save()
-    }
-
-    func updateHardwareKeyboardSettings(
-        _ update: (inout IOSHardwareKeyboardSettings) -> Void
+    func updateAppShortcuts(
+        _ update: (inout AppShortcutBindings) -> Void
     ) {
-        update(&iosHardwareKeyboardSettings)
-        pruneHardwareKeyboardBindings()
+        update(&appShortcuts)
         _ = save()
     }
 
-    func restoreDefaultHardwareKeyboardSettings() {
-        iosHardwareKeyboardSettings.restoreDefaults()
-        pruneHardwareKeyboardBindings()
+    func restoreDefaultAppShortcuts() {
+        appShortcuts = .defaults
         _ = save()
     }
 
-    private func pruneHardwareKeyboardBindings() {
-        iosHardwareKeyboardSettings.prune(
-            validEngineIDs: Set(services.map(\.id)),
-            validActionIDs: Set(customActions.map(\.id))
+    /// The commands the keyboard menu can register after fixed commands and
+    /// earlier assignments claim their keys.
+    var shortcutResolution: ShortcutResolution {
+        IOSShortcutValidator.resolution(
+            appShortcuts: appShortcuts,
+            actions: customActions,
+            engines: services
         )
     }
 
@@ -769,6 +762,7 @@ final class AppEnvironment: ObservableObject {
         guard let index = services.firstIndex(where: { $0.id == service.id }) else { return }
         if isServiceLocked(service.id) {
             services[index].name = service.name
+            services[index].activationShortcut = service.activationShortcut
             services[index].lockOnSwitchAway = service.lockOnSwitchAway
             services[index].lockAfterInactivity = service.lockAfterInactivity
             services[index].autoLockInactivityTimeout = max(1, service.autoLockInactivityTimeout)
@@ -940,7 +934,6 @@ final class AppEnvironment: ObservableObject {
         if persistedTabState.activeServiceID == serviceID {
             persistedTabState.activeServiceID = services.first?.id
         }
-        iosHardwareKeyboardSettings.engineBindings[serviceID] = nil
         EngineFileStorage.deleteCustomCSS(for: serviceID)
         EngineFileStorage.deleteActionScripts(for: serviceID)
         save()
@@ -1176,15 +1169,15 @@ final class AppEnvironment: ObservableObject {
         save()
     }
 
-    func renameAction(id: UUID, name: String) {
+    func updateAction(id: UUID, name: String, shortcut: HotkeyConfiguration?) {
         guard let index = customActions.firstIndex(where: { $0.id == id }) else { return }
         customActions[index].name = name
+        customActions[index].shortcut = shortcut
         save()
     }
 
     func removeAction(id: UUID) {
         customActions.removeAll { $0.id == id }
-        iosHardwareKeyboardSettings.actionBindings[id] = nil
         for serviceIndex in services.indices {
             services[serviceIndex].actionScripts.removeValue(forKey: id)
             services[serviceIndex].templateActionScriptSync.removeValue(forKey: id)
@@ -1224,8 +1217,6 @@ final class AppEnvironment: ObservableObject {
         persistedTabState.tabHistory?.removeAll()
         persistedTabState.activeServiceID = nil
         lastActiveTab = nil
-        iosHardwareKeyboardSettings.engineBindings = [:]
-        pruneHardwareKeyboardBindings()
         save()
         for service in removedServices where shouldPurgeDanglingWebData {
             Task { [weak self, serviceID = service.id] in
@@ -1243,8 +1234,6 @@ final class AppEnvironment: ObservableObject {
             EngineFileStorage.deleteActionScripts(for: serviceID)
         }
         customActions.removeAll()
-        iosHardwareKeyboardSettings.actionBindings.removeAll()
-        pruneHardwareKeyboardBindings()
         save()
     }
 
@@ -1493,8 +1482,9 @@ final class AppEnvironment: ObservableObject {
             invalidateSessions(for: serviceID)
         }
         customActions = persisted.customActions ?? []
-        iosHardwareKeyboardSettings = persisted.iosHardwareKeyboardSettings ?? .defaults
-        pruneHardwareKeyboardBindings()
+        appShortcuts = persisted.appShortcuts ?? .defaults
+        uninterpretedIOSKeyboardPayload = persisted.iosHardwareKeyboardSettings
+        isLegacyKeyboardFoldNoticePresented = persisted.didFailToFoldLegacyIOSKeyboardSettings
         if let colorScheme = persisted.colorScheme { self.colorScheme = colorScheme }
         if let dragAreaPosition = persisted.dragAreaPosition { self.dragAreaPosition = dragAreaPosition }
         if let tabSurvivalPolicy = persisted.tabSurvivalPolicy { self.tabSurvivalPolicy = tabSurvivalPolicy }
@@ -1949,8 +1939,9 @@ final class AppEnvironment: ObservableObject {
         // Migration detection reads services and custom actions, so it must
         // run after they are populated from the payload.
         configureMigrations(loadedFromDisk: true, persistedVersion: persisted.quiperVersion)
-        iosHardwareKeyboardSettings = persisted.iosHardwareKeyboardSettings ?? .defaults
-        pruneHardwareKeyboardBindings()
+        appShortcuts = persisted.appShortcuts ?? .defaults
+        uninterpretedIOSKeyboardPayload = persisted.iosHardwareKeyboardSettings
+        isLegacyKeyboardFoldNoticePresented = persisted.didFailToFoldLegacyIOSKeyboardSettings
         if let colorScheme = persisted.colorScheme {
             self.colorScheme = colorScheme
         }
@@ -2052,7 +2043,9 @@ final class AppEnvironment: ObservableObject {
         // relaunch, and the Add Engine flow covers late additions.
         services = []
         customActions = DefaultActions.defaults
-        iosHardwareKeyboardSettings = .defaults
+        appShortcuts = .defaults
+        uninterpretedIOSKeyboardPayload = nil
+        isLegacyKeyboardFoldNoticePresented = false
         persistedTabState = PersistedTabState()
         guard save(flushSecureProfiles: false) else {
             settingsDocumentState = .unavailable
@@ -2064,7 +2057,6 @@ final class AppEnvironment: ObservableObject {
 
     private func finishLoadingReadyState() {
         startupState = .ready
-        persistHardwareKeyboardSeenIfNeeded()
         if autoCreateSessionOnEmptyEngineActivation {
             for service in services where !isServiceLocked(service.id) {
                 ensureSessions(for: service.id)
@@ -2139,7 +2131,6 @@ final class AppEnvironment: ObservableObject {
             service.isEncrypted ? securedStub(from: service) : service
         }
         payload.persistedTabState = tabSurvivalPolicy == .never ? nil : plaintextTabState()
-        pruneHardwareKeyboardBindings()
         for row in Self.iosOwnedSettingRows {
             row.assign(self, &payload)
         }
@@ -2148,10 +2139,7 @@ final class AppEnvironment: ObservableObject {
         else { return false }
 
         var settingsObject = persistedJSON
-        let ownedObject = Self.preservingMacShortcutFields(
-            in: encodedObject,
-            from: settingsObject
-        )
+        let ownedObject = encodedObject
         for key in Self.iosOwnedSettingKeys {
             settingsObject.removeValue(forKey: key)
         }
@@ -2276,9 +2264,17 @@ final class AppEnvironment: ObservableObject {
         .sameName(codingKey: .promptHistoryRecordOnSelectionClear, live: \.promptHistoryRecordOnSelectionClear, persisted: \.promptHistoryRecordOnSelectionClear),
         .sameName(codingKey: .promptHistoryLimit, live: \.promptHistoryLimit, persisted: \.promptHistoryLimit),
         .sameName(codingKey: .tabNavigationRingSize, live: \.tabNavigationRingSize, persisted: \.tabNavigationRingSize),
-        // save() prunes hardware keyboard bindings before this row runs, so
-        // the row always reads the pruned live state.
-        .sameName(codingKey: .iosHardwareKeyboardSettings, live: \.iosHardwareKeyboardSettings, persisted: \.iosHardwareKeyboardSettings),
+        .sameName(codingKey: .appShortcuts, live: \.appShortcuts, persisted: \.appShortcuts),
+        // The derived sibling key older builds read alongside the bindings
+        // struct; keep it in sync so an iPad edit is not overridden on the Mac.
+        .init(key: .sessionDigitsAlternateModifiers) { env, payload in
+            payload.sessionDigitsAlternateModifiers = env.appShortcuts.sessionDigitsAlternateModifiers
+        },
+        // The retired iPadOS payload is owned so a successful fold drops it
+        // while a payload this build cannot interpret survives verbatim.
+        .init(key: .iosHardwareKeyboardSettings) { env, payload in
+            payload.iosHardwareKeyboardSettings = env.uninterpretedIOSKeyboardPayload
+        },
         .init(key: .version) { _, payload in
             payload.version = 1
         },
@@ -2307,46 +2303,4 @@ final class AppEnvironment: ObservableObject {
         "selectorDisplayMode",
         "showPromptRecordingGlow"
     ]
-
-    private static func preservingMacShortcutFields(
-        in encodedObject: [String: Any],
-        from previousObject: [String: Any]
-    ) -> [String: Any] {
-        var result = encodedObject
-        result["services"] = mergingNestedField(
-            "activationShortcut",
-            current: encodedObject["services"],
-            previous: previousObject["services"]
-        )
-        result["customActions"] = mergingNestedField(
-            "shortcut",
-            current: encodedObject["customActions"],
-            previous: previousObject["customActions"]
-        )
-        return result
-    }
-
-    private static func mergingNestedField(
-        _ field: String,
-        current: Any?,
-        previous: Any?
-    ) -> Any? {
-        guard var currentItems = current as? [[String: Any]],
-              let previousItems = previous as? [[String: Any]] else {
-            return current
-        }
-        let previousByID = previousItems.reduce(into: [UUID: [String: Any]]()) { result, item in
-            guard let idString = item["id"] as? String,
-                  let id = UUID(uuidString: idString),
-                  result[id] == nil else { return }
-            result[id] = item
-        }
-        for index in currentItems.indices {
-            guard let idString = currentItems[index]["id"] as? String,
-                  let id = UUID(uuidString: idString),
-                  let value = previousByID[id]?[field] else { continue }
-            currentItems[index][field] = value
-        }
-        return currentItems
-    }
 }

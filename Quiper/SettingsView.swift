@@ -113,6 +113,16 @@ struct SettingsView: View {
         }
         .environmentObject(shortcutState)
         .overlay { ShortcutRecordingOverlay(state: shortcutState).allowsHitTesting(shortcutState.isPresenting) }
+        .alert(
+            "Some Shortcuts Couldn't Be Imported",
+            isPresented: $settings.isLegacyKeyboardFoldNoticePresented
+        ) {
+            Button("OK", role: .cancel) {
+                settings.isLegacyKeyboardFoldNoticePresented = false
+            }
+        } message: {
+            Text("This version couldn't read the old iPadOS keyboard settings, so those shortcuts weren't added. The original data is kept.")
+        }
     }
 }
 
@@ -1412,6 +1422,8 @@ struct ServiceDetailView: View {
                 }
             }
             return true
+        }, reservedActionCheck: { configuration in
+            ShortcutValidator.conflict(for: configuration, replacing: .engine(serviceID))
         }, completion: { configuration in
             if let configuration, let index = settings.services.firstIndex(where: { $0.id == serviceID }) {
                 settings.services[index].activationShortcut = configuration

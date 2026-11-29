@@ -269,18 +269,14 @@ extension Settings {
             defaultValue: .defaults,
             deduplicatesOnLoad: false
         )),
-        // Derived sibling key of the shortcut bindings struct; decode restores
-        // it after the bindings row so the explicit value (when present)
-        // wins over the struct's own copy.
+        // Derived sibling key of the shortcut bindings struct, kept in the
+        // payload for older builds. The shared decoder applies it to the
+        // bindings before either platform reads them.
         .init(
             encode: { source, target in
                 target.sessionDigitsAlternateModifiers = source.appShortcutBindings.sessionDigitsAlternateModifiers
             },
-            decode: { source, target in
-                if let altModifiers = source.sessionDigitsAlternateModifiers {
-                    target.appShortcutBindings.sessionDigitsAlternateModifiers = altModifiers
-                }
-            },
+            decode: { _, _ in },
             reset: { _ in
                 // Covered by resetting the whole shortcut bindings struct.
             }

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Shortcuts Follow Your Settings Between Mac and iPad**: Engine, action, and navigation shortcuts now survive a move between Mac and iPad with every assigned key intact.
+- **iPad Shortcuts Are Configurable in Settings**: A new Keyboard Shortcuts screen always shows what a hardware keyboard can do and lets you record navigation and direct-selection shortcuts, with each engine's activation shortcut beside its settings and each action's shortcut beside its action.
+
 ### Fixed
 
 - **Back Leaves a Failed Page for the Page It Came From**: A page that fails to load now sits in history at the address that failed, so Back returns to the page you were on instead of skipping past it, Forward goes to the failed address, and the address bar shows it.

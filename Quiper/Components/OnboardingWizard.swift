@@ -478,7 +478,7 @@ struct OnboardingWizardView: View {
             shortcutRecorder.cancel()
         }, reservedActionCheck: { configuration in
             MainActor.assumeIsolated {
-                reservedShortcutName(configuration, excluding: serviceID)
+                pendingShortcutConflict(configuration, replacing: .engine(serviceID))
             }
         }, completion: { configuration in
             if let configuration {
@@ -493,26 +493,31 @@ struct OnboardingWizardView: View {
     }
 
     /// Validates a candidate against the wizard's pending shortcuts plus the
-    /// app-wide bindings. Engine clashes use the pending values (not the
-    /// still-unwritten Settings) so cleared or reassigned defaults free up.
-    private func reservedShortcutName(
+    /// app-wide bindings. Engines use the shortcuts this page will write, not
+    /// the still-unwritten Settings values, so cleared or reassigned defaults
+    /// free their keys.
+    private func pendingShortcutConflict(
         _ configuration: HotkeyManager.Configuration,
-        excluding serviceID: UUID
-    ) -> String? {
-        if launchShortcuts[serviceID] == configuration { return nil }
-        for other in selectedServices where other.id != serviceID {
-            if launchShortcuts[other.id] == configuration {
-                let name = other.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                return "Activate \(name.isEmpty ? "Engine" : name)"
-            }
+        replacing target: ShortcutTarget
+    ) -> ShortcutConflict? {
+        let pendingEngines = selectedServices.map { service in
+            var pending = service
+            pending.activationShortcut = launchShortcuts[service.id]
+            return pending
         }
-        if configuration == Settings.shared.hotkeyConfiguration { return "Global Shortcut" }
-        guard let reserved = ShortcutValidator.reservedActionName(
-            modifiers: NSEvent.ModifierFlags(rawValue: configuration.modifierFlags),
-            keyCode: UInt16(configuration.keyCode)
-        ) else { return nil }
-        if reserved.hasPrefix("Activate ") { return nil }
-        return reserved
+        return ShortcutConflictResolver.conflict(
+            for: configuration,
+            replacing: target,
+            assignments: ShortcutConflictResolver.assignments(
+                appShortcuts: settings.appShortcutBindings,
+                actions: settings.customActions,
+                engines: pendingEngines,
+                globalHotkey: settings.hotkeyConfiguration
+            ),
+            fixedCommands: ShortcutValidator.fixedCommands,
+            systemReserved: ShortcutValidator.systemReservedShortcuts,
+            matchSpace: .physicalKey
+        )
     }
 
     private var processingView: some View {

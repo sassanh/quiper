@@ -203,8 +203,13 @@ final class AppControllerTests: XCTestCase {
     }
 
     func testStart() {
-        // Setup a service with an activation shortcut to ensure registerEngineHotkeys proceeds
-        let shortcut = HotkeyManager.Configuration(keyCode: 0, modifierFlags: 0)
+        // Setup a service with an active activation shortcut to ensure
+        // registerEngineHotkeys proceeds; the zero key code is the disabled
+        // sentinel and is deliberately not registered.
+        let shortcut = HotkeyManager.Configuration(
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "e"),
+            modifierFlags: ShortcutModifiers([.command, .option]).rawValue
+        )
         let service = Service(name: "Test Service", url: "https://test.com", focus_selector: "", activationShortcut: shortcut)
         let originalServices = Settings.shared.services
         Settings.shared.services = [service]

@@ -967,15 +967,11 @@ struct GlobalEngineNumberShortcutsPicker: View {
     }
 
     private var primaryModifierSymbols: String {
-        let modifiers = NSEvent.ModifierFlags(
-            rawValue: settings.appShortcutBindings.serviceDigitsPrimaryModifiers
+        ShortcutFormatter.modifierSymbols(
+            ShortcutModifiers(
+                rawValue: settings.appShortcutBindings.serviceDigitsPrimaryModifiers
+            )
         )
-        var symbols = ""
-        if modifiers.contains(.control) { symbols += "⌃" }
-        if modifiers.contains(.option) { symbols += "⌥" }
-        if modifiers.contains(.shift) { symbols += "⇧" }
-        if modifiers.contains(.command) { symbols += "⌘" }
-        return symbols
     }
 
 }

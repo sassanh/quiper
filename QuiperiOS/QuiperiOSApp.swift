@@ -96,6 +96,16 @@ private struct IOSAppRootView: View {
                     } message: {
                         Text("Quiper can reconnect actions that match built-in templates to the latest bundled scripts. Choose Update to keep those template scripts in sync automatically. Choose Keep Custom to leave existing scripts editable and unchanged.")
                     }
+                    .alert(
+                        "Some Shortcuts Couldn't Be Imported",
+                        isPresented: $environment.isLegacyKeyboardFoldNoticePresented
+                    ) {
+                        Button("OK", role: .cancel) {
+                            environment.isLegacyKeyboardFoldNoticePresented = false
+                        }
+                    } message: {
+                        Text("This version couldn't read the old iPadOS keyboard settings, so those shortcuts weren't added. The original data is kept.")
+                    }
             case .failed(let message):
                 StartupMessageView(
                     title: "Quiper Couldn’t Start",

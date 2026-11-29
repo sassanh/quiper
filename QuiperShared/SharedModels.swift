@@ -50,9 +50,7 @@ struct Service: Codable, Identifiable {
     var pinnedTabURLs: [String] = []
     var focus_selector: String
     var actionScripts: [UUID: String] = [:]
-    #if os(macOS)
     var activationShortcut: HotkeyConfiguration?
-    #endif
     var customCSS: String?
     var routingRules: [RoutingRule] = []
     /// Where links handed to Quiper by other applications open when this
@@ -106,7 +104,6 @@ struct Service: Codable, Identifiable {
         case templateCustomCSSSync
     }
 
-    #if os(macOS)
     init(id: UUID = UUID(),
          name: String,
          url: String,
@@ -152,51 +149,6 @@ struct Service: Codable, Identifiable {
         self.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         self.templateCustomCSSSync = templateCustomCSSSync
     }
-    #else
-    init(id: UUID = UUID(),
-         name: String,
-         url: String,
-         engineType: EngineType = .singleURL,
-         pinnedTabURLs: [String] = [],
-         focus_selector: String,
-         actionScripts: [UUID: String] = [:],
-         routingRules: [RoutingRule] = [],
-         customCSS: String? = nil,
-         iconBase64: String? = nil,
-         iconManuallyUnset: Bool? = nil,
-         isEncrypted: Bool = false,
-         hasMigratedMetadata: Bool = false,
-         originatedFromSecureStorage: Bool = false,
-         lockOnSwitchAway: Bool = true,
-         lockAfterInactivity: Bool = false,
-         autoLockInactivityTimeout: Int = 5,
-         preservePrompt: Bool = true,
-         templateActionScriptSync: [UUID: Bool] = [:],
-         templatePromptInputSelectorSync: Bool = false,
-         templateCustomCSSSync: Bool = false) {
-        self.id = id
-        self.name = name
-        self.url = url
-        self.engineType = engineType
-        self.pinnedTabURLs = pinnedTabURLs
-        self.focus_selector = focus_selector
-        self.actionScripts = actionScripts
-        self.routingRules = routingRules
-        self.customCSS = customCSS
-        self.iconBase64 = iconBase64
-        self.iconManuallyUnset = iconManuallyUnset
-        self.isEncrypted = isEncrypted
-        self.hasMigratedMetadata = hasMigratedMetadata
-        self.originatedFromSecureStorage = originatedFromSecureStorage
-        self.lockOnSwitchAway = lockOnSwitchAway
-        self.lockAfterInactivity = lockAfterInactivity
-        self.autoLockInactivityTimeout = autoLockInactivityTimeout
-        self.preservePrompt = preservePrompt
-        self.templateActionScriptSync = templateActionScriptSync
-        self.templatePromptInputSelectorSync = templatePromptInputSelectorSync
-        self.templateCustomCSSSync = templateCustomCSSSync
-    }
-    #endif
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -212,9 +164,7 @@ struct Service: Codable, Identifiable {
         }
         focus_selector = try container.decodeIfPresent(String.self, forKey: .focus_selector) ?? ""
         actionScripts = try container.decodeIfPresent([UUID: String].self, forKey: .actionScripts) ?? [:]
-        #if os(macOS)
         activationShortcut = try container.decodeIfPresent(HotkeyConfiguration.self, forKey: .activationShortcut)
-        #endif
 
         if let decodedRules = try container.decodeIfPresent([RoutingRule].self, forKey: .routingRules) {
             self.routingRules = decodedRules
@@ -283,11 +233,9 @@ struct Service: Codable, Identifiable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)
-        #if os(macOS)
         if let activationShortcut {
             try container.encode(activationShortcut, forKey: .activationShortcut)
         }
-        #endif
 
         let isMigrated = isEncrypted && hasMigratedMetadata
         if engineType == .pinnedTabs {
@@ -418,29 +366,18 @@ extension Service {
 struct CustomAction: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var name: String
-    #if os(macOS)
     var shortcut: HotkeyConfiguration?
-    #endif
 
     enum CodingKeys: String, CodingKey {
         case id, name
-        #if os(macOS)
         case shortcut
-        #endif
     }
 
-    #if os(macOS)
     init(id: UUID = UUID(), name: String, shortcut: HotkeyConfiguration? = nil) {
         self.id = id
         self.name = name
         self.shortcut = shortcut
     }
-    #else
-    init(id: UUID = UUID(), name: String) {
-        self.id = id
-        self.name = name
-    }
-    #endif
 }
 
 extension CustomAction {
@@ -448,17 +385,13 @@ extension CustomAction {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try container.decode(String.self, forKey: .name)
-        #if os(macOS)
         shortcut = try container.decodeIfPresent(HotkeyConfiguration.self, forKey: .shortcut)
-        #endif
     }
 
-    #if os(macOS)
     var displayShortcut: String {
         guard let shortcut else { return "Not assigned" }
         return ShortcutFormatter.string(for: shortcut)
     }
-    #endif
 }
 
 // MARK: - Tabs and prompt history

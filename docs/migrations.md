@@ -1,14 +1,12 @@
 # Migration Architecture
 
-Quiper has two migration families. Choosing the correct family is part of the
-migration contract:
+Quiper has two migration families:
 
 1. **Persisted-settings migrations** use `PersistedSettingsMigrationContext`
    when app-version compatibility determines whether Quiper may rewrite a
    settings payload.
 2. **Artifact migrations** use authoritative filesystem or format evidence when
-   the artifact itself determines eligibility. An app version is not a
-   substitute for checking that evidence.
+   the artifact itself determines eligibility.
 
 ## Persisted-settings pattern
 
@@ -65,10 +63,16 @@ Some representations are transformed solely because a legacy key is present:
 - Associated/friend domains to ordered routing rules
 - `autoLockPolicy` to the current lock booleans
 - Prompt-recording glow to the current indicator style
+- The retired iPadOS hardware-keyboard payload to the shared shortcut fields
 
-These transformations belong in their type's decoder. The in-memory model and
-encoder remain current-schema only. They do not independently request an
-immediate save, so they do not need a release-version predicate.
+These transformations belong in their type's decoder. Apart from one deliberate
+exception, the in-memory model and encoder remain current-schema only. The
+exception is a retired iPadOS keyboard payload this build cannot interpret — an
+unknown version or a shape a newer build defines. It stays as opaque JSON and is
+re-encoded unchanged under its original key, because dropping it would destroy
+data only a newer build understands. A payload this build folds is removed from
+the encoded document. None of these transformations independently requests an
+immediate save, so none needs a release-version predicate.
 
 ### Artifact-driven migrations
 
@@ -95,8 +99,6 @@ artifact predicate and could skip valid work or repeat completed work.
   compatibility is authoritative.
 - Express detection as a structural predicate and obtain the disposition from
   the existing context.
-- Keep prompt state represented by the disposition rather than adding a new
-  boolean and persistence-suppression flag.
 - Preserve legacy fields while a prompted migration is unresolved.
 - Make the transformation deterministic, lossless, and idempotent.
 - Test compatible, unversioned, newer, and unparseable versions as applicable;

@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 import CoreServices
 import Foundation
 import LocalAuthentication
@@ -719,36 +718,35 @@ final class AppController: NSObject, NSWindowDelegate {
     }
 
     private func registerEngineHotkeys() {
-        let overlayHotkey = Settings.shared.hotkeyConfiguration
-        var blockedHotkeys: [HotkeyManager.Configuration] = [overlayHotkey]
-        if (RuntimeEnvironment.isXcodeDevelopmentSession || Constants.LaunchMode.isTemplateValidationServer),
-           HotkeyManager.defaultConfiguration == overlayHotkey {
-            // Dev / template-validation fallback registers Ctrl+Space; keep engine hotkeys off it.
-            blockedHotkeys.append(
-                HotkeyManager.Configuration(
-                    keyCode: UInt32(kVK_Space),
-                    modifierFlags: NSEvent.ModifierFlags.control.rawValue
-                )
+        let resolution = ShortcutValidator.resolution()
+
+        var entries: [EngineHotkeyManager.Entry] = resolution.active.compactMap { active in
+            guard case .engine(let serviceID) = active.assignment.target,
+                  let configuration = active.assignment.primaryConfiguration else {
+                return nil
+            }
+            return EngineHotkeyManager.Entry(
+                serviceID: serviceID,
+                configuration: configuration
             )
         }
 
-        var entries: [EngineHotkeyManager.Entry] = Settings.shared.services.compactMap { service in
-            guard let shortcut = service.activationShortcut,
-                  isBlocked(shortcut, blockedHotkeys: blockedHotkeys) == false else { return nil }
-            return EngineHotkeyManager.Entry(serviceID: service.id, configuration: shortcut)
-        }
-
         if Settings.shared.globalEngineDigitShortcutsEnabled {
-            let primaryModifiers = Settings.shared.appShortcutBindings.serviceDigitsPrimaryModifiers
-            for (index, service) in Settings.shared.services.prefix(EngineDigitShortcut.maximumEngineCount).enumerated() {
-                guard let shortcut = EngineDigitShortcut.configuration(
-                    forEngineAt: index,
-                    modifiers: primaryModifiers
-                ), isBlocked(shortcut, blockedHotkeys: blockedHotkeys) == false else {
+            for active in resolution.active {
+                guard case .engineDigits(.primary) = active.assignment.target,
+                      let configuration = active.assignment.primaryConfiguration,
+                      let digit = ShortcutKeyMap.digitValue(
+                          forKeyCode: configuration.keyCode
+                      ) else {
                     continue
                 }
+                let index = digit == 0 ? SessionSlots.count - 1 : digit - 1
+                guard Settings.shared.services.indices.contains(index) else { continue }
                 entries.append(
-                    EngineHotkeyManager.Entry(serviceID: service.id, configuration: shortcut)
+                    EngineHotkeyManager.Entry(
+                        serviceID: Settings.shared.services[index].id,
+                        configuration: configuration
+                    )
                 )
             }
         }
@@ -785,17 +783,6 @@ final class AppController: NSObject, NSWindowDelegate {
         showWindow(nil)
         windowController.selectService(at: index)
         windowController.focusInputInActiveWebview()
-    }
-
-    private func isBlocked(_ configuration: HotkeyManager.Configuration,
-                           blockedHotkeys: [HotkeyManager.Configuration]) -> Bool {
-        let normalizedModifiers = NSEvent.ModifierFlags(rawValue: configuration.modifierFlags)
-            .intersection([.command, .option, .control, .shift]).rawValue
-        return blockedHotkeys.contains {
-            $0.keyCode == configuration.keyCode &&
-            NSEvent.ModifierFlags(rawValue: $0.modifierFlags)
-                .intersection([.command, .option, .control, .shift]).rawValue == normalizedModifiers
-        }
     }
 
     static var isRunningTests: Bool {

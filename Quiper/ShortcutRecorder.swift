@@ -49,17 +49,15 @@ final class StandardShortcutSession: CancellableSession, @unchecked Sendable {
     private let onFinish: () -> Void
     private let additionalValidation: ((NSEvent) -> String?)?
     private let configurationInterception: ((HotkeyManager.Configuration) -> Bool)?
-    private let reservedActionCheck: (HotkeyManager.Configuration) -> String?
+    private let reservedActionCheck: (HotkeyManager.Configuration) -> ShortcutConflict?
     
     init(onUpdate: @escaping (String) -> Void,
          onFinish: @escaping () -> Void,
          additionalValidation: ((NSEvent) -> String?)? = nil,
          configurationInterception: ((HotkeyManager.Configuration) -> Bool)? = nil,
-         reservedActionCheck: @escaping (HotkeyManager.Configuration) -> String? = { config in
+         reservedActionCheck: @escaping (HotkeyManager.Configuration) -> ShortcutConflict? = { config in
              MainActor.assumeIsolated {
-                 let modifiers = NSEvent.ModifierFlags(rawValue: config.modifierFlags)
-                 let keyCode = UInt16(config.keyCode)
-                 return ShortcutValidator.reservedActionName(modifiers: modifiers, keyCode: keyCode)
+                 ShortcutValidator.conflict(for: config, replacing: nil)
              }
          },
          completion: @escaping (HotkeyManager.Configuration?) -> Void) {
@@ -112,10 +110,9 @@ final class StandardShortcutSession: CancellableSession, @unchecked Sendable {
         
         // Check if shortcut is reserved
         let shortcutString = ShortcutFormatter.string(for: modifiers, keyCode: event.keyCode, characters: event.charactersIgnoringModifiers)
-        let actionName = self.reservedActionCheck(configuration)
-        if let actionName {
+        if let conflict = self.reservedActionCheck(configuration) {
             NSSound.beep()
-            self.onUpdate("\(shortcutString) is reserved for '\(actionName)'")
+            self.onUpdate(conflict.localizedDescription)
             return nil
         }
         
@@ -137,10 +134,9 @@ final class StandardShortcutSession: CancellableSession, @unchecked Sendable {
                     self.finish(nil)
                     return
                 }
-                let shortcutString = ShortcutFormatter.string(for: config)
-                if let actionName = self.reservedActionCheck(config) {
+                if let conflict = self.reservedActionCheck(config) {
                     NSSound.beep()
-                    self.onUpdate("\(shortcutString) is reserved for '\(actionName)'")
+                    self.onUpdate(conflict.localizedDescription)
                 }
             }
         }

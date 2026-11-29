@@ -5,7 +5,6 @@ enum UITestSupport {
     static let launchArgument = "--ui-testing"
     static let launchEnvironmentKey = "QUIPER_UI_TESTING"
     static let protectedEngineLaunchArgument = "--ui-testing-protected-engine"
-    static let hardwareKeyboardSeenLaunchArgument = "--ui-testing-hardware-keyboard-seen"
     static let hardwareKeyboardConnectedLaunchArgument = "--ui-testing-hardware-keyboard-connected"
 
     static var isEnabled: Bool {
@@ -82,7 +81,6 @@ enum UITestSupport {
             ]
         )
         let startsProtected = ProcessInfo.processInfo.arguments.contains(protectedEngineLaunchArgument)
-        let keyboardSeen = ProcessInfo.processInfo.arguments.contains(hardwareKeyboardSeenLaunchArgument)
         let keyboardConnected = ProcessInfo.processInfo.arguments.contains(
             hardwareKeyboardConnectedLaunchArgument
         )
@@ -103,10 +101,7 @@ enum UITestSupport {
             services: [persistedService],
             customActions: [],
             persistedTabState: persistedTabState,
-            tabNavigationRingSize: 3,
-            iosHardwareKeyboardSettings: IOSHardwareKeyboardSettings(
-                hasSeenHardwareKeyboard: keyboardSeen || keyboardConnected
-            )
+            tabNavigationRingSize: 3
         )
         try? JSONEncoder().encode(settings).write(to: settingsURL, options: .atomic)
 

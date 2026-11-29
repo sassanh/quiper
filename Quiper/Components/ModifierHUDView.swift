@@ -83,8 +83,8 @@ final class ModifierHUDView: NSView {
             return ShortcutFormatter.string(for: custom)
         }
         if index < 10 {
-            let mods = appShortcuts.serviceDigitsPrimaryModifiers
-            if mods > 0 {
+            let mods = ShortcutModifiers(rawValue: appShortcuts.serviceDigitsPrimaryModifiers)
+            if !mods.isEmpty {
                 return ShortcutFormatter.string(for: mods, digit: index == 9 ? 0 : index + 1)
             }
         }
@@ -92,8 +92,8 @@ final class ModifierHUDView: NSView {
     }
     
     private func getSessionShortcutString(sessionIndex: Int, appShortcuts: AppShortcutBindings) -> String? {
-        let mods = appShortcuts.sessionDigitsModifiers
-        if mods > 0 {
+        let mods = ShortcutModifiers(rawValue: appShortcuts.sessionDigitsModifiers)
+        if !mods.isEmpty {
             return ShortcutFormatter.string(for: mods, digit: sessionIndex == 9 ? 0 : sessionIndex + 1)
         }
         return nil

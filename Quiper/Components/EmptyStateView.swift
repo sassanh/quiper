@@ -885,7 +885,9 @@ private final class KeyPillView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         
-        let modStr = ShortcutFormatter.string(for: modifiers, digit: 1).replacingOccurrences(of: "1", with: "").trimmingCharacters(in: .whitespaces)
+        let modStr = ShortcutFormatter.modifierSymbols(
+            ShortcutModifiers(rawValue: modifiers)
+        )
         for char in modStr {
             let label = NSTextField(labelWithString: String(char))
             label.font = .systemFont(ofSize: 14)

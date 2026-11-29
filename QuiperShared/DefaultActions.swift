@@ -1,14 +1,9 @@
 import Foundation
-#if os(macOS)
-import AppKit
-import Carbon
-#endif
 
 /// The built-in action set shared by both targets.
 ///
-/// macOS stores Carbon-based action hotkeys on each action. iOS presents the
-/// same actions in its menu and assigns independent logical-key defaults when
-/// a hardware keyboard is attached.
+/// Each action carries the shortcut both platforms register, so an action keeps
+/// its key when settings move between macOS and iPadOS.
 enum DefaultActions {
     static let defaults: [CustomAction] = [
         newSessionAction,
@@ -18,69 +13,46 @@ enum DefaultActions {
         settingsAction
     ]
 
-    #if os(macOS)
     private static let newSessionAction = CustomAction(
         id: DefaultEngineDefinitions.newSessionActionID,
         name: "New Session",
         shortcut: HotkeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_N),
-            modifierFlags: NSEvent.ModifierFlags.command.rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "n"),
+            modifierFlags: ShortcutModifiers.command.rawValue
         )
     )
     private static let newTemporarySessionAction = CustomAction(
         id: DefaultEngineDefinitions.newTemporarySessionActionID,
         name: "New Temporary Session",
         shortcut: HotkeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_N),
-            modifierFlags: NSEvent.ModifierFlags([.command, .shift]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "n"),
+            modifierFlags: ShortcutModifiers([.command, .shift]).rawValue
         )
     )
     private static let shareAction = CustomAction(
         id: DefaultEngineDefinitions.shareActionID,
         name: "Share",
         shortcut: HotkeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_S),
-            modifierFlags: NSEvent.ModifierFlags([.command, .shift]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "s"),
+            modifierFlags: ShortcutModifiers([.command, .shift]).rawValue
         )
     )
     private static let historyAction = CustomAction(
         id: DefaultEngineDefinitions.historyActionID,
         name: "History",
         shortcut: HotkeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_H),
-            modifierFlags: NSEvent.ModifierFlags([.command, .shift]).rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: "h"),
+            modifierFlags: ShortcutModifiers([.command, .shift]).rawValue
         )
     )
     private static let settingsAction = CustomAction(
         id: DefaultEngineDefinitions.openSettingsActionID,
         name: "Settings",
         shortcut: HotkeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_Comma),
-            modifierFlags: NSEvent.ModifierFlags.command.rawValue
+            keyCode: ShortcutKeyMap.knownKeyCode(forCharacter: ","),
+            modifierFlags: ShortcutModifiers.command.rawValue
         )
     )
-    #else
-    private static let newSessionAction = CustomAction(
-        id: DefaultEngineDefinitions.newSessionActionID,
-        name: "New Session"
-    )
-    private static let newTemporarySessionAction = CustomAction(
-        id: DefaultEngineDefinitions.newTemporarySessionActionID,
-        name: "New Temporary Session"
-    )
-    private static let shareAction = CustomAction(
-        id: DefaultEngineDefinitions.shareActionID,
-        name: "Share"
-    )
-    private static let historyAction = CustomAction(
-        id: DefaultEngineDefinitions.historyActionID,
-        name: "History"
-    )
-    private static let settingsAction = CustomAction(
-        id: DefaultEngineDefinitions.openSettingsActionID,
-        name: "Settings"
-    )
-    #endif
 
     /// Engine-independent fallback scripts, keyed by canonical action name.
     /// Used only when neither a custom script nor an engine template provides
