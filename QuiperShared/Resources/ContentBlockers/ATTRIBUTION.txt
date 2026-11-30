@@ -3,7 +3,7 @@ in this folder.
 
   blocker-ads.json        derived from EasyList (https://easylist.to)
   blocker-privacy.json    derived from EasyPrivacy (https://easylist.to)
-  adguard-extra.user.js   AdGuard Extra userscript v1.1.38 (https://github.com/AdguardTeam/AdGuardExtra)
+  adguard-extra.user.js   AdGuard Extra userscript v1.1.41 (https://github.com/AdguardTeam/AdGuardExtra)
   block-youtube-ads.user.js  Block YouTube Ads userscript (https://github.com/AdguardTeam/BlockYouTubeAdsShortcut)
 
 Both filter lists are published by the EasyList and EasyPrivacy authors and

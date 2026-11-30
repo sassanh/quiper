@@ -33,7 +33,7 @@ YOUTUBE_ADS_URL="https://github.com/AdguardTeam/BlockYouTubeAdsShortcut/releases
 # Expected SHA-256 of both userscripts as last reviewed. They execute in
 # every page's JS world, so an upstream change must be reviewed and these
 # constants bumped — never picked up silently.
-ADGUARD_EXTRA_SHA256="5e7ac8219ba8de61bbadc0973e8d7d88fce7f4c75ef02161d03047a4536efe1d"
+ADGUARD_EXTRA_SHA256="28ed470a8031b04dc058092f05b5c0dd038b23e2240ac17214c1b00dfd9b69e7"
 YOUTUBE_ADS_SHA256="ab9f1d92c9cc53d9db8822ca8b9b232b00eb9725e2a6ecb10be5d2aac86b0422"
 
 # Safari 16.4 syntax: enables the 150k-rules-per-blocker limit and :has()
