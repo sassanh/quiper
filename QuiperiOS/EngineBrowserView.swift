@@ -7,14 +7,18 @@ struct EngineBrowserView: View {
     @State private var showingSettings = false
     @State private var showingHistory = false
     @State private var showingEnginePicker = false
+    @State private var showingDownloadsFolder = false
     @State private var isKeyboardVisible = false
     @State private var keyboardHeight: CGFloat = 0
     @State private var isScrollCollapsed = false
     @State private var isFindBarVisible = false
+    @State private var isLocationBarVisible = false
+    @State private var locationInput = ""
     @State private var displayedFindStatus: String?
     @State private var toolbarExtent: CGFloat = 0
     @State private var commandContext = IOSSceneCommandContext()
     @FocusState private var isFindFieldFocused: Bool
+    @FocusState private var isLocationFieldFocused: Bool
 
     @State private var isRingVisible = false
     @State private var ringItems: [RingDisplayItem] = []
@@ -44,8 +48,21 @@ struct EngineBrowserView: View {
                     .background(Color(uiColor: .systemBackground))
                     .opacity(selectionDimOpacity)
                     .ignoresSafeArea(.container)
+                if isLocationBarVisible {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            closeLocationBar()
+                        }
+                        .accessibilityIdentifier("location-bar-dismiss")
+                }
                 if !isMinimized {
-                    if isFindBarVisible {
+                    if isLocationBarVisible {
+                        locationBar
+                            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: toolbarAnchor)))
+                            .reportsToolbarExtent()
+                            .zIndex(ringSelection != nil ? 40 : 0)
+                    } else if isFindBarVisible {
                         findBar
                             .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: toolbarAnchor)))
                             .reportsToolbarExtent()
@@ -82,7 +99,7 @@ struct EngineBrowserView: View {
                 toolbarExtent = extent
             }
         }
-        .ignoresSafeArea(isFindBarVisible ? [] : .keyboard)
+        .ignoresSafeArea(isFindBarVisible || isLocationBarVisible ? [] : .keyboard)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             guard !environment.isRingOverlayActive else {
                 dismissKeyboard()
@@ -114,6 +131,9 @@ struct EngineBrowserView: View {
             if isFindBarVisible {
                 closeFindBar()
             }
+            if isLocationBarVisible {
+                closeLocationBar()
+            }
             wireRingGestureCallbacks()
         }
         .onChange(of: environment.thumbnailsRevision) {
@@ -126,8 +146,12 @@ struct EngineBrowserView: View {
             showingSettings = false
             showingHistory = false
             showingEnginePicker = false
+            showingDownloadsFolder = false
             if isFindBarVisible {
                 closeFindBar()
+            }
+            if isLocationBarVisible {
+                closeLocationBar()
             }
             dismissRing()
         }
@@ -155,6 +179,12 @@ struct EngineBrowserView: View {
             EnginePickerView()
                 .environmentObject(environment)
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showingDownloadsFolder) {
+            DownloadsFolderPicker {
+                showingDownloadsFolder = false
+            }
+            .ignoresSafeArea()
         }
         .focusedSceneValue(commandContext)
         .environment(commandContext)
@@ -189,6 +219,8 @@ struct EngineBrowserView: View {
             showingHistory = true
         case .showFind:
             openFindBar()
+        case .showLocationBar:
+            openLocationBar()
         }
     }
 
@@ -206,7 +238,7 @@ struct EngineBrowserView: View {
     }
 
     private var isMinimized: Bool {
-        guard !isFindBarVisible else { return false }
+        guard !isFindBarVisible, !isLocationBarVisible else { return false }
         return isScrollCollapsed || (environment.dragAreaPosition == .bottom && isKeyboardVisible)
     }
 
@@ -314,22 +346,21 @@ struct EngineBrowserView: View {
 
     private func dismissKeyboard() {
         isFindFieldFocused = false
+        isLocationFieldFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func openFindBar() {
+        if isLocationBarVisible {
+            closeLocationBar()
+        }
         isFindBarVisible = true
         activeSession?.expandBar()
         isFindFieldFocused = true
         Task { @MainActor in
             await Task.yield()
             guard isFindBarVisible, isFindFieldFocused else { return }
-            UIApplication.shared.sendAction(
-                #selector(UIResponderStandardEditActions.selectAll(_:)),
-                to: nil,
-                from: nil,
-                for: nil
-            )
+            selectAllFocusedText()
         }
     }
 
@@ -340,8 +371,63 @@ struct EngineBrowserView: View {
         dismissKeyboard()
     }
 
+    /// Finds on the session the menu was opened on, selecting it first when
+    /// the long-pressed slot is not the current one.
+    private func openFind(for slot: Int) {
+        Task {
+            do {
+                _ = try await environment.commandExecutor.execute(
+                    .selectSession(slot),
+                    sceneContext: commandContext
+                )
+                try commandContext.present(.showFind)
+            } catch {
+                commandContext.report(error)
+            }
+        }
+    }
+
     private func clearFindQuery() {
         activeSession?.setFindQuery("")
+    }
+
+    private func openLocationBar() {
+        if isFindBarVisible {
+            closeFindBar()
+        }
+        locationInput = activeSession?.url?.absoluteString ?? ""
+        isLocationBarVisible = true
+        activeSession?.expandBar()
+        isLocationFieldFocused = true
+        Task { @MainActor in
+            await Task.yield()
+            guard isLocationBarVisible, isLocationFieldFocused else { return }
+            selectAllFocusedText()
+        }
+    }
+
+    private func closeLocationBar() {
+        isLocationBarVisible = false
+        isLocationFieldFocused = false
+        dismissKeyboard()
+    }
+
+    private func submitLocation() {
+        guard let url = LocationAddress.navigationURL(fromInput: locationInput) else {
+            commandContext.report(IOSCommandError.invalidAddress)
+            return
+        }
+        activeSession?.loadExplicitUserURL(url)
+        closeLocationBar()
+    }
+
+    private func selectAllFocusedText() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponderStandardEditActions.selectAll(_:)),
+            to: nil,
+            from: nil,
+            for: nil
+        )
     }
 
     // MARK: - Double-tap navigation ring
@@ -887,10 +973,9 @@ struct EngineBrowserView: View {
             HStack(spacing: 10) {
                 engineSelectorButton
                 actionsMenu
-                Spacer(minLength: 4)
                 navigationControls
             }
-            sessionSelector(flexible: false)
+            sessionSelector
         }
     }
 
@@ -898,10 +983,64 @@ struct EngineBrowserView: View {
         HStack(spacing: 10) {
             engineSelectorButton
             actionsMenu
-            sessionSelector(flexible: true)
+            sessionSelector
             navigationControls
         }
-        .frame(maxWidth: .infinity)
+    }
+
+    private var locationBar: some View {
+        HStack(spacing: 10) {
+            locationField
+            findIconButton(systemImage: "arrow.right", label: "Go to address") {
+                submitLocation()
+            }
+            findIconButton(systemImage: "xmark", label: "Close location bar") {
+                closeLocationBar()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .glassContainer()
+    }
+
+    private var locationField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "globe")
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 10)
+            TextField("Enter page address", text: $locationInput)
+                .focused($isLocationFieldFocused)
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.go)
+                .onSubmit { submitLocation() }
+                .onKeyPress(.escape) {
+                    closeLocationBar()
+                    return .handled
+                }
+                .accessibilityIdentifier("location-field")
+            if !locationInput.isEmpty {
+                Button {
+                    locationInput = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .accessibilityLabel("Clear address")
+            } else {
+                Spacer().frame(width: 6)
+            }
+        }
+        .frame(height: 34)
+        .glassIsland(in: Capsule(), interactive: true)
     }
 
     private var findBar: some View {
@@ -1078,26 +1217,25 @@ struct EngineBrowserView: View {
         .accessibilityIdentifier("engine-selector-button")
     }
 
-    private func sessionSelector(flexible: Bool) -> some View {
+    private var sessionSelector: some View {
         let serviceID = chromeActiveTab?.serviceID ?? activeServiceID
         let activeSlot = chromeActiveTab?.sessionIndex ?? activeSessionIndex
         let service = environment.services.first(where: { $0.id == serviceID })
         let visibleSlots = service?.visibleSessionIndices ?? Array(SessionSlots.range)
-        return HStack(spacing: 6) {
+        return HStack(spacing: 4) {
             ForEach(visibleSlots, id: \.self) { slot in
                 let isActive = hasActiveSession && slot == activeSlot
                 let isLoaded = environment.isSessionLoaded(for: serviceID, slot: slot)
                 Button {
-                    executeCommand(.selectSession(slot))
+                    if isActive {
+                        openLocationBar()
+                    } else {
+                        executeCommand(.selectSession(slot))
+                    }
                 } label: {
                     Text(SessionSlots.label(for: slot))
                         .font(.system(size: 13, weight: isActive ? .semibold : .regular))
-                        .frame(
-                            minWidth: flexible ? 24 : 30,
-                            idealWidth: 30,
-                            maxWidth: flexible ? .infinity : 30
-                        )
-                        .frame(height: 30)
+                        .frame(width: 30, height: 30)
                         .foregroundStyle(segmentForeground(isActive: isActive, isLoaded: isLoaded))
                         .background(
                             isActive ? Color.quiperSelection : Color.clear,
@@ -1108,6 +1246,57 @@ struct EngineBrowserView: View {
                 .buttonStyle(.plain)
                 .contentShape(Rectangle())
                 .contextMenu {
+                    let session = environment.existingSession(
+                        for: serviceID,
+                        sessionIndex: slot
+                    )
+                    let pageURL = session?.url
+                    let pageTitle = session?.title ?? ""
+
+                    Button {
+                        if let pageURL {
+                            UIPasteboard.general.string = pageURL.absoluteString
+                        }
+                    } label: {
+                        Text("Copy URL")
+                    }
+                    .disabled(pageURL == nil)
+
+                    Button {
+                        if !pageTitle.isEmpty {
+                            UIPasteboard.general.string = pageTitle
+                        }
+                    } label: {
+                        Text("Copy Title")
+                    }
+                    .disabled(pageTitle.isEmpty)
+
+                    Button {
+                        if let pageURL {
+                            UIApplication.shared.open(pageURL)
+                        }
+                    } label: {
+                        Text("Open in Default Browser")
+                    }
+                    .disabled(pageURL == nil)
+
+                    Button {
+                        showingDownloadsFolder = true
+                    } label: {
+                        Text("Open Downloads Folder")
+                    }
+
+                    Divider()
+
+                    Button {
+                        openFind(for: slot)
+                    } label: {
+                        Text("Find…")
+                    }
+                    .disabled(session == nil)
+
+                    Divider()
+
                     Button("Close Session", role: .destructive) {
                         executeCommand(.closeSessionAt(serviceID: serviceID, index: slot))
                     }
@@ -1118,8 +1307,7 @@ struct EngineBrowserView: View {
                 .disabled(environment.isServiceLocked(serviceID))
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 5)
+        .padding(5)
         .glassIsland(in: RoundedRectangle(cornerRadius: 14), interactive: true)
     }
 

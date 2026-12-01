@@ -62,6 +62,11 @@ struct IOSKeyboardAndIntentTests {
             == .systemReserved)
         #expect(validate(configuration("f", .command), replacing: .engine(engine.id))
             == .fixedCommand("Find in Page"))
+        #expect(validate(configuration("l", [.command, .shift]), replacing: .engine(engine.id))
+            == .fixedCommand("Open Location Bar"))
+        // iPadOS sends Command-period for Escape; it stops a loading page.
+        #expect(validate(configuration(".", .command), replacing: .engine(engine.id))
+            == .fixedCommand("Stop Loading"))
         // Custom actions are consulted before session-digit groups, matching
         // macOS; keypad 1 is the same shortcut as top-row 1 in character space.
         #expect(validate(configuration("1", .command), replacing: .engine(engine.id))

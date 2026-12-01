@@ -52,6 +52,12 @@ struct IOSFixedCommand: Identifiable {
             command: .reload(.fromOrigin)
         ),
         IOSFixedCommand(
+            id: "stop",
+            title: "Stop Loading",
+            configuration: configuration(".", .command),
+            command: .stopLoading
+        ),
+        IOSFixedCommand(
             id: "find",
             title: "Find in Page",
             configuration: configuration("f", .command),
@@ -68,6 +74,12 @@ struct IOSFixedCommand: Identifiable {
             title: "Find Previous",
             configuration: configuration("g", [.command, .shift]),
             command: .find(.previous)
+        ),
+        IOSFixedCommand(
+            id: "location",
+            title: "Open Location Bar",
+            configuration: configuration("l", [.command, .shift]),
+            command: .showLocationBar
         ),
         IOSFixedCommand(
             id: "settings",

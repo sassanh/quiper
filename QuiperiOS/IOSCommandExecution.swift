@@ -30,6 +30,7 @@ enum IOSScenePresentationCommand: Hashable, Sendable {
     case showSettings
     case showHistory
     case showFind
+    case showLocationBar
 }
 
 enum IOSAppCommand: Hashable, Sendable {
@@ -46,7 +47,9 @@ enum IOSAppCommand: Hashable, Sendable {
     case closeSession
     case closeSessionAt(serviceID: UUID, index: Int)
     case reload(IOSReloadKind)
+    case stopLoading
     case find(IOSFindCommand)
+    case showLocationBar
     case showHistory
     case showSettings
     case zoom(IOSZoomCommand)
@@ -62,6 +65,7 @@ enum IOSCommandError: LocalizedError, Equatable, Sendable {
     case noEngines
     case engineNotFound
     case noActiveSession
+    case invalidAddress
     case allSessionSlotsOccupied
     case actionNotFound
     case actionFailed(String)
@@ -81,6 +85,8 @@ enum IOSCommandError: LocalizedError, Equatable, Sendable {
             return "The selected engine is no longer available."
         case .noActiveSession:
             return "Open a session before running this command."
+        case .invalidAddress:
+            return "Enter a page address such as example.com."
         case .allSessionSlotsOccupied:
             return "All ten session slots are already occupied."
         case .actionNotFound:
@@ -271,10 +277,23 @@ final class IOSCommandExecutor {
             try reload(kind)
             return IOSCommandOutcome(message: "Reloaded the active session.")
 
+        case .stopLoading:
+            environment.activeWebSession(createIfNeeded: false)?.stopLoading()
+            return IOSCommandOutcome(message: "Stopped loading.")
+
         case .find(let command):
             try await unlockActiveEngineIfNeeded()
             try find(command, sceneContext: sceneContext)
             return IOSCommandOutcome(message: "Updated find in page.")
+
+        case .showLocationBar:
+            try await unlockActiveEngineIfNeeded()
+            guard let sceneContext else { throw IOSCommandError.presentationUnavailable }
+            guard environment.activeWebSession() != nil else {
+                throw IOSCommandError.noActiveSession
+            }
+            try sceneContext.present(.showLocationBar)
+            return IOSCommandOutcome(message: "Opened the location bar.")
 
         case .showHistory:
             guard let sceneContext else { throw IOSCommandError.presentationUnavailable }
@@ -455,7 +474,7 @@ final class IOSCommandExecutor {
             guard let session = environment.activeWebSession() else {
                 throw IOSCommandError.noActiveSession
             }
-            _ = session.webView.reloadFromOrigin()
+            session.reloadFromOrigin()
         }
     }
 

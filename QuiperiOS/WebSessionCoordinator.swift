@@ -573,16 +573,7 @@ extension WebSessionCoordinator: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void) {
         let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            release(download)
-            completionHandler(nil)
-            return
-        }
-
-        let downloadsURL = documentsURL.appendingPathComponent("Downloads", isDirectory: true)
-        do {
-            try fileManager.createDirectory(at: downloadsURL, withIntermediateDirectories: true)
-        } catch {
+        guard let downloadsURL = AppDownloads.ensureFolder() else {
             release(download)
             completionHandler(nil)
             return
