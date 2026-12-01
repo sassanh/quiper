@@ -89,11 +89,11 @@ struct SecureExportChoiceSheet: View {
             HStack(alignment: .top, spacing: 14) {
                 Image(systemName: systemImage)
                     .font(.system(size: 20))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isSelected ? Color.quiperSelection : Color.secondary)
                     .frame(width: 28, height: 28)
                     .background(
                         Circle()
-                            .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.08))
+                            .fill(isSelected ? Color.quiperSelection.opacity(0.12) : Color.secondary.opacity(0.08))
                     )
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
@@ -115,7 +115,7 @@ struct SecureExportChoiceSheet: View {
                 Spacer()
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 20))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.4))
+                    .foregroundStyle(isSelected ? Color.quiperSelection : Color.secondary.opacity(0.4))
             }
             .padding(14)
             .background(
@@ -124,7 +124,7 @@ struct SecureExportChoiceSheet: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.15), lineWidth: isSelected ? 1.8 : 1)
+                    .stroke(isSelected ? Color.quiperSelection : Color.secondary.opacity(0.15), lineWidth: isSelected ? 1.8 : 1)
             )
         }
         .buttonStyle(.plain)

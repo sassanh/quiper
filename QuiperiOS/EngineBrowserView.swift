@@ -1100,7 +1100,7 @@ struct EngineBrowserView: View {
                         .frame(height: 30)
                         .foregroundStyle(segmentForeground(isActive: isActive, isLoaded: isLoaded))
                         .background(
-                            isActive ? Color.accentColor : Color.clear,
+                            isActive ? Color.quiperSelection : Color.clear,
                             in: RoundedRectangle(cornerRadius: 8)
                         )
                         .contentShape(Rectangle())
@@ -1333,7 +1333,7 @@ struct EnginePickerView: View {
                             if service.id == environment.activeService?.id {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(Color.quiperSelection)
                             }
                         }
                         .contentShape(Rectangle())
@@ -1420,7 +1420,7 @@ private struct Island: View {
                     .frame(width: 30, height: 30)
                     .background(
                         RoundedRectangle(cornerRadius: 7)
-                            .fill(Color.accentColor)
+                            .fill(Color.quiperSelection)
                     )
                 HStack(spacing: 6) {
                     EngineIconView(service: service, size: 18)

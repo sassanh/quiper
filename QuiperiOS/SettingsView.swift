@@ -672,12 +672,12 @@ private struct ToolbarPositionPicker: View {
             .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(isSelected ? 0.12 : 0.035))
+                    .fill(isSelected ? Color.quiperSelection.opacity(0.12) : Color.accentColor.opacity(0.035))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(
-                        isSelected ? Color.accentColor : Color.secondary.opacity(0.2),
+                        isSelected ? Color.quiperSelection : Color.secondary.opacity(0.2),
                         lineWidth: isSelected ? 2 : 1
                     )
             )
