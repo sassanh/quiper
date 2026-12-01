@@ -146,7 +146,13 @@ enum IOSShortcutValidator {
     }
 
     private static let systemReservedShortcuts: [HotkeyConfiguration] = [
+        // iPadOS 26 and later give the app menu these keys: Settings, Hide, and
+        // Hide Others. A command that claims one of them makes the system drop
+        // the entire Quiper menu, key equivalents included, so nothing else
+        // may own them.
+        configuration(",", .command),
         configuration("h", .command),
+        configuration("h", [.command, .option]),
         configuration(" ", .command),
         configuration("\t", .command),
         configuration("d", [.command, .option]),

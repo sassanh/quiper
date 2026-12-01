@@ -106,6 +106,31 @@ struct IOSKeyboardAndIntentTests {
         ) == .requiresNoShift)
     }
 
+    /// iPadOS drops a whole command menu when one of its commands claims a key
+    /// the app menu owns, so those assignments must never reach registration.
+    @Test func appMenuShortcutsAreReservedOnIPadOS() {
+        let commaAction = CustomAction(
+            id: UUID(),
+            name: "Site Settings",
+            shortcut: configuration(",", .command)
+        )
+        let hideOthersAction = CustomAction(
+            id: UUID(),
+            name: "Hide Others Action",
+            shortcut: configuration("h", [.command, .option])
+        )
+        let resolution = IOSShortcutValidator.resolution(
+            appShortcuts: AppShortcutBindings.defaults,
+            actions: [commaAction, hideOthersAction],
+            engines: []
+        )
+
+        for action in [commaAction, hideOthersAction] {
+            #expect(!resolution.active.contains { $0.assignment.target == .action(action.id) })
+            #expect(resolution.inactiveConflict(for: .action(action.id))?.kind == .systemReserved)
+        }
+    }
+
     @Test func keyboardConnectionIsReportedWithoutPersistingDetection() throws {
         let fixture = try KeyboardFixture()
         defer { fixture.remove() }
