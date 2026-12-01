@@ -9,64 +9,64 @@ final class LocationBarHUDTests: XCTestCase {
     // MARK: - URL Parsing
 
     func testNavigationURL_FullHTTPSURLPassesThrough() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "https://example.com/page?x=1#frag")
+        let url = LocationAddress.navigationURL(fromInput: "https://example.com/page?x=1#frag")
         XCTAssertEqual(url?.absoluteString, "https://example.com/page?x=1#frag")
     }
 
     func testNavigationURL_HTTPURLPassesThrough() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "http://example.com")
+        let url = LocationAddress.navigationURL(fromInput: "http://example.com")
         XCTAssertEqual(url?.absoluteString, "http://example.com")
     }
 
     func testNavigationURL_BareDomainGetsHTTPSScheme() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "example.com")
+        let url = LocationAddress.navigationURL(fromInput: "example.com")
         XCTAssertEqual(url?.absoluteString, "https://example.com")
     }
 
     func testNavigationURL_BareDomainWithPathGetsHTTPSScheme() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "example.com/chat/session")
+        let url = LocationAddress.navigationURL(fromInput: "example.com/chat/session")
         XCTAssertEqual(url?.absoluteString, "https://example.com/chat/session")
     }
 
     func testNavigationURL_LocalHostWithPortGetsHTTPS() {
         // "localhost:8080" parses with scheme "localhost" and no host, so it
         // must be rejected and re-parsed with an explicit https scheme.
-        let url = LocationBarHUDView.navigationURL(fromInput: "localhost:8080/chat")
+        let url = LocationAddress.navigationURL(fromInput: "localhost:8080/chat")
         XCTAssertEqual(url?.host, "localhost")
         XCTAssertEqual(url?.port, 8080)
         XCTAssertEqual(url?.scheme, "https")
     }
 
     func testNavigationURL_FileSchemePreserved() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "file:///tmp/page.html")
+        let url = LocationAddress.navigationURL(fromInput: "file:///tmp/page.html")
         XCTAssertEqual(url?.isFileURL, true)
         XCTAssertEqual(url?.path, "/tmp/page.html")
     }
 
     func testNavigationURL_AbsolutePathBecomesFileURL() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "/tmp/page.html")
+        let url = LocationAddress.navigationURL(fromInput: "/tmp/page.html")
         XCTAssertEqual(url?.isFileURL, true)
         XCTAssertEqual(url?.path, "/tmp/page.html")
     }
 
     func testNavigationURL_SpacesArePercentEncoded() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "https://example.com/a b")
+        let url = LocationAddress.navigationURL(fromInput: "https://example.com/a b")
         XCTAssertEqual(url?.absoluteString, "https://example.com/a%20b")
     }
 
     func testNavigationURL_TrimsWhitespace() {
-        let url = LocationBarHUDView.navigationURL(fromInput: "  example.com  ")
+        let url = LocationAddress.navigationURL(fromInput: "  example.com  ")
         XCTAssertEqual(url?.absoluteString, "https://example.com")
     }
 
     func testNavigationURL_EmptyInputReturnsNil() {
-        XCTAssertNil(LocationBarHUDView.navigationURL(fromInput: ""))
-        XCTAssertNil(LocationBarHUDView.navigationURL(fromInput: "   \n\t "))
+        XCTAssertNil(LocationAddress.navigationURL(fromInput: ""))
+        XCTAssertNil(LocationAddress.navigationURL(fromInput: "   \n\t "))
     }
 
     func testNavigationURL_UnparseableInputReturnsNil() {
-        XCTAssertNil(LocationBarHUDView.navigationURL(fromInput: ":"))
-        XCTAssertNil(LocationBarHUDView.navigationURL(fromInput: "!@#"))
+        XCTAssertNil(LocationAddress.navigationURL(fromInput: ":"))
+        XCTAssertNil(LocationAddress.navigationURL(fromInput: "!@#"))
     }
 
     // MARK: - Shortcut Wiring

@@ -166,38 +166,12 @@ final class LocationBarHUDView: NSView {
 
     private func navigateToCurrentInput() {
         guard let wc = wc, let webView = wc.locationBarTargetWebView() else { return }
-        guard let url = Self.navigationURL(fromInput: self.urlField.stringValue) else {
+        guard let url = LocationAddress.navigationURL(fromInput: self.urlField.stringValue) else {
             wc.playErrorSound()
             return
         }
         wc.webViewManager.loadExplicitUserURL(url, in: webView)
         hide()
-    }
-
-    /// Resolves the text typed into the location bar into a navigable URL.
-    /// Accepts full URLs, bare hosts ("example.com"), and absolute file paths.
-    static func navigationURL(fromInput rawInput: String) -> URL? {
-        let input = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty else { return nil }
-
-        if input.hasPrefix("/") {
-            return URL(fileURLWithPath: input)
-        }
-
-        func parsed(_ candidate: String) -> URL? {
-            guard let url = URL(string: candidate),
-                  let scheme = url.scheme,
-                  !scheme.isEmpty else { return nil }
-            guard url.isFileURL || !(url.host ?? "").isEmpty else { return nil }
-            return url
-        }
-
-        if let url = parsed(input) { return url }
-
-        let percentEncoded = input.replacingOccurrences(of: " ", with: "%20")
-        if let url = parsed(percentEncoded) { return url }
-
-        return parsed("https://\(percentEncoded)")
     }
 
     // Swallow mouse clicks to prevent click-through to webview
