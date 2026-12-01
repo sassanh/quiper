@@ -126,7 +126,7 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
         if let initialURL {
             self.url = initialURL
             if loadImmediately {
-                webView.load(URLRequest(url: initialURL))
+                load(initialURL)
             } else {
                 pendingLoadURL = initialURL
             }
@@ -304,7 +304,98 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
     }
 
     func reload() {
-        webView.reload()
+        refresh(bypassingCache: false)
+    }
+
+    func reloadFromOrigin() {
+        refresh(bypassingCache: true)
+    }
+
+    /// What a reload does for this session, decided without touching the
+    /// webview. Mirrors macOS `WebViewManager.RefreshPlan`: a committed
+    /// document is re-requested; before that `WKWebView.reload()` does
+    /// nothing, so the address the session was asked to show is loaded
+    /// instead.
+    enum RefreshPlan: Equatable {
+        case loadSessionAddress(URL)
+        case reloadDocument(URL)
+        case nothing
+    }
+
+    var refreshPlan: RefreshPlan {
+        Self.refreshPlan(
+            isDocumentCommitted: coordinator.isDocumentCommitted,
+            documentAddress: webView.url,
+            pendingAddress: pendingLoadURL,
+            activeRequestAddress: activeRequestURL
+        )
+    }
+
+    /// The decision behind `refreshPlan`, with its inputs named separately:
+    /// a URL WebKit reports while a navigation is still provisional is not a
+    /// committed document, and reloading it would be a silent no-op.
+    static func refreshPlan(
+        isDocumentCommitted: Bool,
+        documentAddress: URL?,
+        pendingAddress: URL?,
+        activeRequestAddress: URL?
+    ) -> RefreshPlan {
+        if isDocumentCommitted,
+           let documentAddress,
+           Self.isLoadableAddress(documentAddress) {
+            return .reloadDocument(documentAddress)
+        }
+        let intended = [pendingAddress, activeRequestAddress]
+            .compactMap { $0 }
+            .first { Self.isLoadableAddress($0) }
+        if let intended {
+            return .loadSessionAddress(intended)
+        }
+        return .nothing
+    }
+
+    private func refresh(bypassingCache: Bool) {
+        switch refreshPlan {
+        case .loadSessionAddress(let address):
+            load(address)
+        case .reloadDocument(let address):
+            beginMainFrameNavigation(to: address)
+            if bypassingCache {
+                webView.reloadFromOrigin()
+            } else {
+                webView.reload()
+            }
+        case .nothing:
+            // Re-requesting the blank document would "succeed" without
+            // fetching anything, leaving the session stranded behind a
+            // reload that appears to work.
+            break
+        }
+    }
+
+    /// Whether `url` names an address a load can fetch. The initial
+    /// `about:blank` — and no address at all — do not.
+    private static func isLoadableAddress(_ url: URL?) -> Bool {
+        guard let urlString = url?.absoluteString else { return false }
+        return !urlString.isEmpty && urlString != "about:blank"
+    }
+
+    /// Performs a fresh main-frame load of `url`. Every programmatic
+    /// navigation goes through here so the address a reload would target is
+    /// recorded before the request goes out.
+    func load(_ url: URL) {
+        if pendingLoadURL == url {
+            pendingLoadURL = nil
+        }
+        beginMainFrameNavigation(to: url)
+        webView.load(URLRequest(url: url))
+    }
+
+    /// Shows `url` in this session as an explicit user instruction, such as an
+    /// address typed into the location bar. Link routing rules and a pinned
+    /// tab's pinned address step aside for it.
+    func loadExplicitUserURL(_ url: URL) {
+        coordinator.loadExplicitUserURL(url, in: webView)
     }
 
     // MARK: - Load errors
@@ -313,10 +404,11 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
     /// started, so any previous failure is cleared and the request is tracked
     /// as the retry target until a failure replaces it.
     func beginMainFrameNavigation(to url: URL) {
-        activeRequestURL = url
+        if Self.isLoadableAddress(url) {
+            activeRequestURL = url
+        }
         failedRequestURL = nil
         loadError = nil
-        webContentTerminationRetry.reset()
     }
 
     /// Mirrors macOS `handleNavigationFailure`: cancellations and benign
@@ -324,7 +416,9 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
     /// never surface; every other main-frame failure becomes a themed error
     /// that keeps the failed URL for retry.
     func reportLoadFailure(_ error: Error) {
-        guard WebLoadError.shouldSurface(error) else { return }
+        guard WebLoadError.shouldSurface(error) else {
+            return
+        }
         let failure = WebLoadError(error: error, fallbackURL: activeRequestURL)
         failedRequestURL = failure.url ?? activeRequestURL
         loadError = failure
@@ -358,25 +452,35 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
             loadError = failure
             return
         }
-        webView.reload()
+        if case .nothing = refreshPlan {
+            // The retry is spent and there is nothing to re-request; surface
+            // the crash instead of ending in a silent no-op.
+            let failure = WebLoadError(kind: .contentProcessTerminated)
+            failedRequestURL = failure.url
+            loadError = failure
+            return
+        }
+        refresh(bypassingCache: false)
     }
 
     /// Reloads the URL that failed.
     func retryFailedLoad() {
         guard let url = failedRequestURL else { return }
-        beginMainFrameNavigation(to: url)
-        webView.load(URLRequest(url: url))
+        load(url)
     }
 
+    /// A real page finished: the crash-retry budget is restored. Mirrors
+    /// macOS, where only a successful document — not the start of a
+    /// navigation — proves the web process is healthy.
     private func clearLoadError() {
         failedRequestURL = nil
         loadError = nil
+        webContentTerminationRetry.reset()
     }
 
     func loadIfNeeded() {
         guard let pending = pendingLoadURL else { return }
-        pendingLoadURL = nil
-        webView.load(URLRequest(url: pending))
+        load(pending)
     }
 
     func waitUntilNavigationReady(timeout: Duration = .seconds(15)) async throws {

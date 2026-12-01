@@ -21,6 +21,10 @@ final class WebSessionCoordinator: NSObject {
     /// provisional follows it too; WebKit offers no way to tell them apart
     /// at this decision point. Mirrors macOS `WebViewManager.inPlaceNavigations`.
     private var inPlaceNavigationInFlight = false
+    /// Whether the document on screen has committed. Some WebKit versions
+    /// report a navigation's URL as soon as it starts, so `webView.url`
+    /// alone cannot prove a document exists.
+    private(set) var isDocumentCommitted = false
     private(set) var keyboardSuppressed = false
     private var activeDownloads: [ObjectIdentifier: WKDownload] = [:]
 
@@ -199,12 +203,12 @@ final class WebSessionCoordinator: NSObject {
         UIApplication.shared.open(url)
     }
 
-    /// Single gate for the "Open Link Here" action — the routing prompt's
-    /// Open Here, and any future trigger alike: show `url` in the webview
-    /// right now, as an explicit instruction. Link routing rules and (in
-    /// pinned engines) the pinned address are bypassed; the navigation's
-    /// redirects then follow it. Mirrors macOS `WebViewManager.openLinkHere`.
-    private func openLinkHere(_ url: URL, in webView: WKWebView) {
+    /// Single gate for an explicit user instruction to show `url` — the
+    /// location bar, the routing prompt's Open Here, and any future trigger
+    /// alike. Link routing rules and (in pinned engines) the pinned address
+    /// are bypassed; the navigation's redirects then follow it. Mirrors macOS
+    /// `WebViewManager.loadExplicitUserURL`.
+    func loadExplicitUserURL(_ url: URL, in webView: WKWebView) {
         approveInPlaceLoad(of: url)
         // A fresh load supersedes whatever navigation was in flight; its
         // redirect chain no longer continues anything.
@@ -251,11 +255,11 @@ final class WebSessionCoordinator: NSObject {
         // pinned tab the pinned address steps aside for it, and the drift
         // is transient.
         let openHere = UIAlertAction(title: "Open Here", style: .default) { [weak self] _ in
-            self?.openLinkHere(url, in: webView)
+            self?.loadExplicitUserURL(url, in: webView)
         }
         let openHereAlways = UIAlertAction(title: "Always Open Here", style: .default) { [weak self] _ in
             self?.onRememberRoutingDecision?(host, .internalStay)
-            self?.openLinkHere(url, in: webView)
+            self?.loadExplicitUserURL(url, in: webView)
         }
         alert.addAction(openHere)
         alert.addAction(openHereAlways)
@@ -388,12 +392,14 @@ extension WebSessionCoordinator: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
+        isDocumentCommitted = false
         onLoading?(true)
         notifyNavigationState(for: webView)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
         // The page committed: the navigation's redirect chain is over.
+        isDocumentCommitted = true
         endInPlaceNavigation()
         notifyNavigationState(for: webView)
     }
@@ -529,6 +535,7 @@ extension WebSessionCoordinator: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // The process died mid-navigation; nothing is left to follow.
+        isDocumentCommitted = false
         endInPlaceNavigation()
         onWebContentProcessTerminated?()
     }

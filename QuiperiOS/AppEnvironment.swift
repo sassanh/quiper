@@ -337,7 +337,20 @@ final class AppEnvironment: ObservableObject {
     func recreateActiveWebSession() -> WebViewSession? {
         guard let service = activeService, !isServiceLocked(service.id) else { return nil }
         let index = activeSessionIndex(for: service.id)
-        let url = webSessions[service.id]?[index]?.webView.url ?? activeSessionURL(for: service.id)
+        // The session's own reload plan knows the address it stands for,
+        // including a first load that never committed. Falling back to the
+        // persisted address would lose it and reopen the engine's default.
+        let url: URL?
+        if let existing = webSessions[service.id]?[index] {
+            switch existing.refreshPlan {
+            case .loadSessionAddress(let address), .reloadDocument(let address):
+                url = address
+            case .nothing:
+                url = activeSessionURL(for: service.id)
+            }
+        } else {
+            url = activeSessionURL(for: service.id)
+        }
         webSessions[service.id]?.removeValue(forKey: index)?.invalidate()
         return webViewSession(
             for: service.id,

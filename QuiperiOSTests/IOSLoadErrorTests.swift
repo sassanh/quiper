@@ -81,7 +81,8 @@ struct IOSLoadErrorTests {
     }
 
     @Test func firstTerminationAutoRecoversAndSecondSurfaces() throws {
-        let session = makeSession()
+        let intended = try #require(URL(string: "https://unit-test.invalid/chat"))
+        let session = makeSession(initialURL: intended, loadImmediately: true)
 
         session.reportWebContentTermination()
         #expect(session.loadError == nil)
@@ -89,6 +90,17 @@ struct IOSLoadErrorTests {
         session.reportWebContentTermination()
         let error = try #require(session.loadError)
         #expect(error.kind == .contentProcessTerminated)
+    }
+
+    /// With no address to re-request, the first termination cannot recover;
+    /// it must surface the crash instead of spending the retry on a silent
+    /// no-op that leaves the page dead and unexplained.
+    @Test func firstTerminationWithNoAddressSurfaces() {
+        let session = makeSession()
+
+        session.reportWebContentTermination()
+
+        #expect(session.loadError?.kind == .contentProcessTerminated)
     }
 
     @Test func retryStartsLoadingTheFailedURL() throws {
@@ -104,14 +116,92 @@ struct IOSLoadErrorTests {
         #expect(session.webView.isLoading)
     }
 
-    private func makeSession() -> WebViewSession {
+    /// A first load that never commits leaves `webView.url` nil. The address
+    /// the session was asked to show is still the right reload target, so
+    /// reload must load it instead of asking WebKit to reload nothing.
+    @Test func reloadBeforeAnyCommitLoadsTheIntendedAddress() throws {
+        let intended = try #require(URL(string: "https://unit-test.invalid/chat"))
+        let session = makeSession(initialURL: intended, loadImmediately: false)
+
+        #expect(session.refreshPlan == .loadSessionAddress(intended))
+
+        session.reload()
+
+        #expect(session.webView.isLoading)
+    }
+
+    /// The reported black page: the first load was cancelled, which is not a
+    /// failure and surfaces no overlay, but reload must still recover it.
+    @Test func cancelledFirstLoadStillRecoversOnReload() throws {
+        let intended = try #require(URL(string: "https://unit-test.invalid/chat"))
+        let session = makeSession(initialURL: intended, loadImmediately: true)
+
+        session.reportLoadFailure(URLError(.cancelled))
+
+        #expect(session.loadError == nil)
+        #expect(session.refreshPlan == .loadSessionAddress(intended))
+    }
+
+    @Test func reloadWithNoAddressDoesNothing() {
+        let session = makeSession()
+
+        #expect(session.refreshPlan == .nothing)
+
+        session.reload()
+
+        #expect(!session.webView.isLoading)
+    }
+
+    @Test func aLoadRecordsTheReloadTargetBeforePolicyRuns() throws {
+        let intended = try #require(URL(string: "https://unit-test.invalid/chat"))
+        let session = makeSession()
+
+        session.load(intended)
+
+        #expect(session.refreshPlan == .loadSessionAddress(intended))
+    }
+
+    /// Some WebKit versions report a navigation's URL while it is still
+    /// provisional. `WKWebView.reload()` does nothing without a committed
+    /// document, so a known address alone must not plan a document reload.
+    @Test func provisionalAddressIsNotACommittedDocument() throws {
+        let intended = try #require(URL(string: "https://unit-test.invalid/chat"))
+
+        let plan = WebViewSession.refreshPlan(
+            isDocumentCommitted: false,
+            documentAddress: intended,
+            pendingAddress: nil,
+            activeRequestAddress: intended
+        )
+
+        #expect(plan == .loadSessionAddress(intended))
+    }
+
+    @Test func committedDocumentIsReRequestedInPlace() throws {
+        let committed = try #require(URL(string: "https://engine.example.com/chat"))
+        let requested = try #require(URL(string: "https://engine.example.com/other"))
+
+        let plan = WebViewSession.refreshPlan(
+            isDocumentCommitted: true,
+            documentAddress: committed,
+            pendingAddress: requested,
+            activeRequestAddress: nil
+        )
+
+        #expect(plan == .reloadDocument(committed))
+    }
+
+    private func makeSession(
+        initialURL: URL? = nil,
+        loadImmediately: Bool = false
+    ) -> WebViewSession {
         WebViewSession(
             service: Service(name: "Load Error Test", url: "https://example.com", focus_selector: ""),
             sessionIndex: 0,
-            initialURL: nil,
+            initialURL: initialURL,
             websiteDataStore: .nonPersistent(),
             initialBackgroundColor: .black,
-            loadImmediately: false
+            loadImmediately: loadImmediately
         )
     }
 }
