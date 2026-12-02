@@ -3,9 +3,11 @@ import Testing
 import WebKit
 @testable import QuiperiOS
 
-/// Covers the iOS load-error state machine that mirrors macOS
-/// `WebViewManager`'s failure handling: cancellations stay invisible,
-/// failures keep their URL for retry, and new navigations clear the panel.
+/// Covers the iOS load-failure model shared with macOS: a failure surfaces
+/// as a real document at the address that failed, so Back, Forward, refresh,
+/// and the location bar read it from WebKit instead of the session keeping
+/// error state. Cancellations and handoffs stay invisible, and only a real
+/// page restores the crash-retry budget.
 @MainActor
 @Suite(.serialized)
 struct IOSLoadErrorTests {
@@ -15,17 +17,17 @@ struct IOSLoadErrorTests {
 
         session.reportLoadFailure(URLError(.cancelled))
 
-        #expect(session.loadError == nil)
+        #expect(session.failureDocumentNavigation == nil)
     }
 
     @Test func navigationHandoffsNeverSurface() {
         let session = makeSession()
 
         session.reportLoadFailure(NSError(domain: "WebKitErrorDomain", code: 102))
-        #expect(session.loadError == nil)
+        #expect(session.failureDocumentNavigation == nil)
 
         session.reportLoadFailure(NSError(domain: "WebKitErrorDomain", code: 204))
-        #expect(session.loadError == nil)
+        #expect(session.failureDocumentNavigation == nil)
     }
 
     @Test func navigationHandoffRestoresReadinessAndResumesWaiters() async throws {
@@ -55,29 +57,121 @@ struct IOSLoadErrorTests {
         #expect(!session.isNavigationReady)
     }
 
-    @Test func navigationFailureSurfacesWithRetryURL() throws {
+    @Test func failurePagePrefersTheAddressThatFailed() throws {
+        let failedURL = try #require(URL(string: "https://failed.example/page"))
+        let intendedURL = try #require(URL(string: "https://engine.example.com/chat"))
+
+        #expect(
+            WebViewSession.failurePageAddress(
+                failingURL: failedURL,
+                pendingAddress: intendedURL,
+                activeRequestAddress: intendedURL
+            ) == failedURL
+        )
+    }
+
+    @Test func failurePageFallsBackToTheAddressTheSessionWasMeantToShow() throws {
+        let pendingURL = try #require(URL(string: "https://pending.example/page"))
+        let activeURL = try #require(URL(string: "https://active.example/page"))
+
+        #expect(
+            WebViewSession.failurePageAddress(
+                failingURL: nil,
+                pendingAddress: pendingURL,
+                activeRequestAddress: activeURL
+            ) == pendingURL
+        )
+        #expect(
+            WebViewSession.failurePageAddress(
+                failingURL: nil,
+                pendingAddress: nil,
+                activeRequestAddress: activeURL
+            ) == activeURL
+        )
+    }
+
+    @Test func failurePageSkipsTheBlankDocument() {
+        #expect(
+            WebViewSession.failurePageAddress(
+                failingURL: URL(string: "about:blank"),
+                pendingAddress: URL(string: "about:blank"),
+                activeRequestAddress: nil
+            ) == nil
+        )
+    }
+
+    /// The failed page is a document at the failed address, not an overlay:
+    /// it shows its reason and refresh re-requests that address.
+    @Test func failurePageCommitsAtTheFailedAddress() async throws {
+        let failedURL = try #require(URL(string: "https://unit-test.invalid/chat"))
         let session = makeSession()
-        let failedURL = try #require(URL(string: "https://engine.example.com/chat"))
 
         session.beginMainFrameNavigation(to: failedURL)
         session.reportLoadFailure(URLError(.cannotConnectToHost))
+        #expect(session.failureDocumentNavigation != nil)
 
-        let error = try #require(session.loadError)
-        #expect(error.kind == .connectionUnavailable)
-        #expect(error.url == failedURL)
+        await waitUntil("the failure page commits at the failed address") {
+            session.webView.url == failedURL && session.failureDocumentNavigation == nil
+        }
+
+        let text = await renderedText(in: session.webView)
+        #expect(text?.contains(WebLoadError.Kind.connectionUnavailable.title) == true)
+
+        guard case .reloadDocument(let retryAddress) = session.refreshPlan else {
+            Issue.record("A committed failure page must refresh by re-requesting its own address")
+            return
+        }
+        #expect(retryAddress == failedURL)
     }
 
-    @Test func newNavigationClearsError() throws {
-        let session = makeSession()
+    /// The failure page replaces a page only when another document commits.
+    /// A navigation beginning does not touch it, exactly as for any document
+    /// already on screen.
+    @Test func newNavigationDoesNotClearThePageOnScreen() throws {
         let failedURL = try #require(URL(string: "https://engine.example.com/chat"))
         let nextURL = try #require(URL(string: "https://engine.example.com/other"))
+        let session = makeSession()
 
         session.beginMainFrameNavigation(to: failedURL)
         session.reportLoadFailure(URLError(.timedOut))
-        #expect(session.loadError != nil)
+        let failureNavigation = try #require(session.failureDocumentNavigation)
 
         session.beginMainFrameNavigation(to: nextURL)
-        #expect(session.loadError == nil)
+
+        #expect(session.failureDocumentNavigation === failureNavigation)
+    }
+
+    /// Back from a failure page returns to the page the failed navigation
+    /// started from, and Forward returns to the failed address.
+    @Test func backFromAFailureReturnsToThePageItCameFrom() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("IOSLoadErrorTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let startPage = directory.appendingPathComponent("start.html")
+        try Data("<html><body>start</body></html>".utf8).write(to: startPage)
+        let failedURL = try #require(URL(string: "https://unit-test.invalid/chat"))
+        let session = makeSession()
+
+        session.webView.loadFileURL(startPage, allowingReadAccessTo: directory)
+        await waitUntilCommitted("the start page commits", in: session, at: startPage)
+
+        session.beginMainFrameNavigation(to: failedURL)
+        session.reportLoadFailure(URLError(.cannotConnectToHost))
+        await waitUntil("the failure page commits") {
+            session.webView.url == failedURL && session.failureDocumentNavigation == nil
+        }
+
+        #expect(session.webView.canGoBack)
+        session.webView.goBack()
+        await waitUntilCommitted("Back returns to the start page", in: session, at: startPage)
+        await waitUntil("Back leaves the failed page ahead") {
+            session.webView.canGoForward
+        }
+
+        #expect(session.webView.canGoForward)
+        session.webView.goForward()
+        await waitUntilCommitted("Forward returns to the failed address", in: session, at: failedURL)
     }
 
     @Test func firstTerminationAutoRecoversAndSecondSurfaces() throws {
@@ -85,11 +179,10 @@ struct IOSLoadErrorTests {
         let session = makeSession(initialURL: intended, loadImmediately: true)
 
         session.reportWebContentTermination()
-        #expect(session.loadError == nil)
+        #expect(session.failureDocumentNavigation == nil)
 
         session.reportWebContentTermination()
-        let error = try #require(session.loadError)
-        #expect(error.kind == .contentProcessTerminated)
+        #expect(session.failureDocumentNavigation != nil)
     }
 
     /// With no address to re-request, the first termination cannot recover;
@@ -100,20 +193,7 @@ struct IOSLoadErrorTests {
 
         session.reportWebContentTermination()
 
-        #expect(session.loadError?.kind == .contentProcessTerminated)
-    }
-
-    @Test func retryStartsLoadingTheFailedURL() throws {
-        let session = makeSession()
-        let failedURL = try #require(URL(string: "https://unit-test.invalid/chat"))
-
-        session.beginMainFrameNavigation(to: failedURL)
-        session.reportLoadFailure(URLError(.cannotConnectToHost))
-
-        session.retryFailedLoad()
-
-        #expect(session.loadError == nil)
-        #expect(session.webView.isLoading)
+        #expect(session.failureDocumentNavigation != nil)
     }
 
     /// A first load that never commits leaves `webView.url` nil. The address
@@ -131,14 +211,14 @@ struct IOSLoadErrorTests {
     }
 
     /// The reported black page: the first load was cancelled, which is not a
-    /// failure and surfaces no overlay, but reload must still recover it.
+    /// failure and surfaces no page, but reload must still recover it.
     @Test func cancelledFirstLoadStillRecoversOnReload() throws {
         let intended = try #require(URL(string: "https://unit-test.invalid/chat"))
         let session = makeSession(initialURL: intended, loadImmediately: true)
 
         session.reportLoadFailure(URLError(.cancelled))
 
-        #expect(session.loadError == nil)
+        #expect(session.failureDocumentNavigation == nil)
         #expect(session.refreshPlan == .loadSessionAddress(intended))
     }
 
@@ -189,6 +269,50 @@ struct IOSLoadErrorTests {
         )
 
         #expect(plan == .reloadDocument(committed))
+    }
+
+    /// Waits for `url` to be the committed document, not merely the address
+    /// WebKit reports while the navigation is still provisional. History and
+    /// Back/Forward state change only when the document commits.
+    private func waitUntilCommitted(
+        _ description: String,
+        in session: WebViewSession,
+        at url: URL,
+        timeout: Duration = .seconds(5)
+    ) async {
+        await waitUntil(description, timeout: timeout) {
+            session.coordinator.isDocumentCommitted
+                && session.webView.url?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
+        }
+    }
+
+    private func waitUntil(
+        _ description: String,
+        timeout: Duration = .seconds(5),
+        condition: @MainActor () -> Bool
+    ) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("Timed out waiting for \(description)")
+    }
+
+    private func renderedText(in webView: WKWebView, timeout: Duration = .seconds(5)) async -> String? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            let text: String? = await withCheckedContinuation { continuation in
+                webView.evaluateJavaScript("document.body ? document.body.innerText : null") { value, _ in
+                    continuation.resume(returning: value as? String)
+                }
+            }
+            if let text, !text.isEmpty { return text }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return nil
     }
 
     private func makeSession(

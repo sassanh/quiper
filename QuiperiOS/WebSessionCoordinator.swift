@@ -34,7 +34,8 @@ final class WebSessionCoordinator: NSObject {
     var onURL: ((URL) -> Void)?
     var onNavigationState: ((_ canGoBack: Bool, _ canGoForward: Bool) -> Void)?
     var onRememberRoutingDecision: ((_ host: String, _ action: RoutingAction) -> Void)?
-    var onDidFinish: (() -> Void)?
+    var onDidCommit: ((WKNavigation?) -> Void)?
+    var onDidFinish: ((WKNavigation?) -> Void)?
     var onDidFail: ((Error) -> Void)?
     var onMainFrameNavigationBegan: ((URL) -> Void)?
     var onLoadFailure: ((Error) -> Void)?
@@ -105,6 +106,7 @@ final class WebSessionCoordinator: NSObject {
         onURL = nil
         onNavigationState = nil
         onRememberRoutingDecision = nil
+        onDidCommit = nil
         onDidFinish = nil
         onDidFail = nil
         onMainFrameNavigationBegan = nil
@@ -218,8 +220,10 @@ final class WebSessionCoordinator: NSObject {
 
     /// Records a one-shot in-place approval for `url`, shared with macOS
     /// `WebViewManager`: the next main-frame decision for the address
-    /// WebKit reports for this load stays here.
-    private func approveInPlaceLoad(of url: URL) {
+    /// WebKit reports for this load stays here. Used by explicit user loads
+    /// and by the failure page's synthetic request for the address that
+    /// failed.
+    func approveInPlaceLoad(of url: URL) {
         guard InPlaceApproval.supports(url) else { return }
         approvedInPlaceAddresses.insert(InPlaceApproval.key(for: url))
     }
@@ -402,6 +406,7 @@ extension WebSessionCoordinator: WKNavigationDelegate {
         isDocumentCommitted = true
         endInPlaceNavigation()
         notifyNavigationState(for: webView)
+        onDidCommit?(navigation)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
@@ -411,7 +416,7 @@ extension WebSessionCoordinator: WKNavigationDelegate {
         }
         onTitle?(webView.title ?? "")
         notifyNavigationState(for: webView)
-        onDidFinish?()
+        onDidFinish?(navigation)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: Error) {

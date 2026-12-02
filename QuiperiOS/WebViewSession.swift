@@ -35,7 +35,6 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
     @Published var findStatusText: String? = nil
     @Published var snapshot: UIImage?
     @Published private(set) var isNavigationReady = false
-    @Published private(set) var loadError: WebLoadError?
 
     init(
         service: Service,
@@ -101,12 +100,11 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
         coordinator.onRememberRoutingDecision = { [weak self] host, action in
             self?.onRememberRoutingDecision?(host, action)
         }
-        coordinator.onDidFinish = { [weak self] in
-            self?.isNavigationReady = true
-            self?.completeReadinessWaiters()
-            self?.restoreInputStateIfNeeded()
-            self?.clearLoadError()
-            self?.captureSnapshot()
+        coordinator.onDidCommit = { [weak self] navigation in
+            self?.handleDidCommit(navigation)
+        }
+        coordinator.onDidFinish = { [weak self] navigation in
+            self?.handleDidFinish(navigation)
         }
         coordinator.onDidFail = { [weak self] error in
             self?.reportNavigationDidFail(error)
@@ -135,7 +133,10 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
 
     private var pendingLoadURL: URL?
     private var activeRequestURL: URL?
-    private var failedRequestURL: URL?
+    /// The navigation loading Quiper's own failure page, while it is in
+    /// flight. It is the one document WebKit may finish that is not proof a
+    /// real page loaded, so it must not restore the crash-retry budget.
+    private(set) var failureDocumentNavigation: WKNavigation?
     private var webContentTerminationRetry = WebProcessTerminationRetryState()
 
     private var pendingInputState: TabInputState?
@@ -401,27 +402,98 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
     // MARK: - Load errors
 
     /// Mirrors macOS `beginMainFrameNavigation`: a new main-frame request
-    /// started, so any previous failure is cleared and the request is tracked
-    /// as the retry target until a failure replaces it.
+    /// started, so it is tracked as the address the page is meant to show.
+    /// A failure already on screen stays there — as a real document, it is
+    /// replaced only when another document commits, not when a navigation
+    /// simply begins.
     func beginMainFrameNavigation(to url: URL) {
         if Self.isLoadableAddress(url) {
             activeRequestURL = url
         }
-        failedRequestURL = nil
-        loadError = nil
     }
 
     /// Mirrors macOS `handleNavigationFailure`: cancellations and benign
     /// navigation handoffs (policy interruptions, download/plug-in takeovers)
-    /// never surface; every other main-frame failure becomes a themed error
-    /// that keeps the failed URL for retry.
+    /// never surface; every other main-frame failure becomes a page at the
+    /// address that failed.
     func reportLoadFailure(_ error: Error) {
         guard WebLoadError.shouldSurface(error) else {
             return
         }
         let failure = WebLoadError(error: error, fallbackURL: activeRequestURL)
-        failedRequestURL = failure.url ?? activeRequestURL
-        loadError = failure
+        showLoadError(failure)
+    }
+
+    /// The address a failure page stands for: the address that failed, else
+    /// the address the session was asked to show, skipping the blank document
+    /// a retry would "load" without fetching anything. Nil only when nothing
+    /// better than the blank document is known.
+    static func failurePageAddress(
+        failingURL: URL?,
+        pendingAddress: URL?,
+        activeRequestAddress: URL?
+    ) -> URL? {
+        [failingURL, pendingAddress, activeRequestAddress]
+            .compactMap { $0 }
+            .first { isLoadableAddress($0) }
+    }
+
+    /// Shows the failure as a document at the address that failed. The page
+    /// commits into history like any other, so Back, Forward, refresh, and
+    /// the location bar read it from WebKit instead of the session keeping
+    /// error state of its own.
+    ///
+    /// A failure at the address already showing needs no special case:
+    /// WebKit replaces the current history entry for a load of the address
+    /// it already has, so a retry that fails again updates that one page
+    /// rather than stacking a second.
+    private func showLoadError(_ error: WebLoadError) {
+        let address = Self.failurePageAddress(
+            failingURL: error.url,
+            pendingAddress: pendingLoadURL,
+            activeRequestAddress: activeRequestURL
+        )
+        commitLoadErrorPage(error, at: address)
+    }
+
+    private func commitLoadErrorPage(_ error: WebLoadError, at address: URL?) {
+        let html = WebLoadErrorPage.html(for: error, address: address)
+        if let address {
+            // The synthetic request is Quiper's own page for an address the
+            // user already asked for, not a link the page offered: it must not
+            // be routed to the system browser or a prompt. Approve it exactly
+            // as an explicit user load is approved, one-shot.
+            coordinator.approveInPlaceLoad(of: address)
+            failureDocumentNavigation = webView.loadSimulatedRequest(
+                URLRequest(url: address),
+                responseHTML: html
+            )
+        } else {
+            failureDocumentNavigation = webView.loadHTMLString(html, baseURL: nil)
+        }
+    }
+
+    /// A different navigation committed: a failure page still in flight will
+    /// never finish, so stop pinning it.
+    private func handleDidCommit(_ navigation: WKNavigation?) {
+        if failureDocumentNavigation !== navigation {
+            failureDocumentNavigation = nil
+        }
+    }
+
+    /// A navigation finished. Only a real page proves the web process is
+    /// healthy; the failure page is Quiper's own document and must not
+    /// restore the crash-retry budget.
+    private func handleDidFinish(_ navigation: WKNavigation?) {
+        if failureDocumentNavigation === navigation {
+            failureDocumentNavigation = nil
+        } else {
+            webContentTerminationRetry.reset()
+        }
+        isNavigationReady = true
+        completeReadinessWaiters()
+        restoreInputStateIfNeeded()
+        captureSnapshot()
     }
 
     /// Single gate for failed navigations reaching readiness waiters. A
@@ -441,41 +513,24 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
     }
 
     /// Mirrors macOS: the first web-content process crash auto-reloads once;
-    /// a second crash surfaces as an error.
+    /// a second crash surfaces as an error page.
     func reportWebContentTermination() {
         guard webContentTerminationRetry.shouldRetry() else {
-            let failure = WebLoadError(
-                kind: .contentProcessTerminated,
-                url: webView.url ?? activeRequestURL
+            showLoadError(
+                WebLoadError(
+                    kind: .contentProcessTerminated,
+                    url: webView.url ?? activeRequestURL
+                )
             )
-            failedRequestURL = failure.url
-            loadError = failure
             return
         }
         if case .nothing = refreshPlan {
             // The retry is spent and there is nothing to re-request; surface
             // the crash instead of ending in a silent no-op.
-            let failure = WebLoadError(kind: .contentProcessTerminated)
-            failedRequestURL = failure.url
-            loadError = failure
+            showLoadError(WebLoadError(kind: .contentProcessTerminated))
             return
         }
         refresh(bypassingCache: false)
-    }
-
-    /// Reloads the URL that failed.
-    func retryFailedLoad() {
-        guard let url = failedRequestURL else { return }
-        load(url)
-    }
-
-    /// A real page finished: the crash-retry budget is restored. Mirrors
-    /// macOS, where only a successful document — not the start of a
-    /// navigation — proves the web process is healthy.
-    private func clearLoadError() {
-        failedRequestURL = nil
-        loadError = nil
-        webContentTerminationRetry.reset()
     }
 
     func loadIfNeeded() {
@@ -518,8 +573,7 @@ final class WebViewSession: NSObject, ObservableObject, UIGestureRecognizerDeleg
         pendingLoadURL = nil
         pendingInputState = nil
         activeRequestURL = nil
-        failedRequestURL = nil
-        loadError = nil
+        failureDocumentNavigation = nil
         findQuery = ""
         findSearch = ""
         findStatusText = nil
