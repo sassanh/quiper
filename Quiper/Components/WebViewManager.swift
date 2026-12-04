@@ -1601,7 +1601,7 @@ final class WebViewManager: NSObject {
         let token = ObjectIdentifier(webView)
         let queued = pendingLazyLoadURLs[token].flatMap { URL(string: $0) }
         let requested = activeRequestURLsByWebView[token]
-        return [queued, requested, serviceURL(for: webView)]
+        return [queued, requested, sessionURL(for: webView)]
             .compactMap { $0 }
             .first { Self.isLoadableAddress($0) }
     }
@@ -1788,8 +1788,10 @@ final class WebViewManager: NSObject {
         updateLayout()
     }
     
-    func serviceURL(for webView: WKWebView) -> URL? {
-        service(for: webView).flatMap { URL(string: $0.url) }
+    /// The address `webView`'s session opens at.
+    func sessionURL(for webView: WKWebView) -> URL? {
+        guard let (service, sessionIndex) = findServiceAndSession(for: webView) else { return nil }
+        return service.sessionAddress(for: sessionIndex).flatMap { URL(string: $0) }
     }
 
     func service(for webView: WKWebView) -> Service? {

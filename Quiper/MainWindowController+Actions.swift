@@ -686,7 +686,7 @@ extension MainWindowController {
 
     @objc func reinstantiateActiveWebView(_ sender: Any?) {
         guard let webView = focusedPageWebView(),
-              let url = webViewManager.serviceURL(for: webView) else { return }
+              let url = webViewManager.sessionURL(for: webView) else { return }
         webViewManager.load(url, in: webView)
     }
 
@@ -720,10 +720,6 @@ extension MainWindowController {
         performCustomAction(action)
     }
 
-    func serviceURL(for webView: WKWebView) -> URL? {
-        return webViewManager.serviceURL(for: webView)
-    }
-    
     func handleSwitchAway(from service: Service) {
         guard service.isEncrypted && service.lockOnSwitchAway else { return }
 

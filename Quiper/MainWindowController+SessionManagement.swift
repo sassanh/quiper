@@ -212,12 +212,10 @@ extension MainWindowController {
         webViewManager.openPrivateWindow(url: url, owner: owner, parentWindow: window)
     }
 
-    /// The engine home a private sub-window opens at: the session's pinned
-    /// address for pinned-tab engines, the engine address otherwise.
+    /// The engine home a private sub-window opens at: the session's own
+    /// address, falling back to the engine address for an empty pinned slot.
     private static func privateWindowHomeURLString(for service: Service, sessionIndex: Int) -> String {
-        service.isPinnedTabs
-            ? (service.pinnedURL(for: sessionIndex) ?? service.url)
-            : service.url
+        service.sessionAddress(for: sessionIndex) ?? service.url
     }
 
     /// Opens a link in a new private sub-window owned by the source tab. A

@@ -75,7 +75,7 @@ final class SessionRefreshRecoveryTests: XCTestCase {
 
     private func waitUntil(
         _ description: String,
-        timeout: TimeInterval = 5,
+        timeout: TimeInterval = 30,
         condition: @MainActor () -> Bool
     ) async {
         let deadline = Date().addingTimeInterval(timeout)
@@ -94,10 +94,31 @@ final class SessionRefreshRecoveryTests: XCTestCase {
         return committedURL.resolvingSymlinksInPath() == address.resolvingSymlinksInPath()
     }
 
+    /// Waits until `webView` has finished loading the document at `address`.
+    /// `webView.url` alone is provisional — WebKit reports the destination
+    /// as soon as a navigation starts — so a refresh issued on that reading
+    /// races a load that has not committed. `isLoading` is true from the
+    /// moment a load is issued until its document settles, including the
+    /// failure document a failed load leaves behind.
+    private func waitUntilLoaded(
+        _ description: String,
+        in webView: WKWebView,
+        at address: URL
+    ) async {
+        await waitUntil(description) {
+            self.isShowing(webView, address: address) && !webView.isLoading
+        }
+    }
+
+    /// Waits until the navigation `webView` is running has settled.
+    private func waitUntilSettled(_ description: String, in webView: WKWebView) async {
+        await waitUntil(description) { !webView.isLoading }
+    }
+
     /// The text the document showing in `webView` renders, or nil while it
     /// has none. Polls because a committed document can only be read once it
     /// has loaded.
-    private func documentText(in webView: WKWebView, timeout: TimeInterval = 5) async -> String? {
+    private func documentText(in webView: WKWebView, timeout: TimeInterval = 30) async -> String? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             let text: String? = await withCheckedContinuation { continuation in
@@ -135,9 +156,7 @@ final class SessionRefreshRecoveryTests: XCTestCase {
         )
 
         manager.reload(webView)
-        await waitUntil("the session's address commits") {
-            self.isShowing(webView, address: engineAddress)
-        }
+        await waitUntilLoaded("the session's address loads", in: webView, at: engineAddress)
     }
 
     func testRefreshRecoversASessionStrandedOnBlank() async throws {
@@ -158,15 +177,13 @@ final class SessionRefreshRecoveryTests: XCTestCase {
             manager.removeWebView(for: service, sessionIndex: 0)
             window.close()
         }
-        await waitUntil("the session's own address commits") {
-            self.isShowing(webView, address: sessionAddress)
-        }
+        await waitUntilLoaded("the session's own address loads", in: webView, at: sessionAddress)
 
         // The reported bad state: the session settles on the initial blank
         // document, which has no address of its own.
         webView.load(URLRequest(url: URL(string: "about:blank")!))
         await waitUntil("the page settles on about:blank") {
-            webView.url?.absoluteString == "about:blank"
+            webView.url?.absoluteString == "about:blank" && !webView.isLoading
         }
 
         XCTAssertEqual(
@@ -175,9 +192,11 @@ final class SessionRefreshRecoveryTests: XCTestCase {
             "A blank page must resolve to the address the session was meant to show"
         )
         manager.reload(webView)
-        await waitUntil("refresh brings back the session's own address") {
-            self.isShowing(webView, address: sessionAddress)
-        }
+        await waitUntilLoaded(
+            "refresh brings back the session's own address",
+            in: webView,
+            at: sessionAddress
+        )
     }
 
     func testRefreshKeepsAnAddressedPageOnItsOwnAddress() async throws {
@@ -198,9 +217,7 @@ final class SessionRefreshRecoveryTests: XCTestCase {
             manager.removeWebView(for: service, sessionIndex: 0)
             window.close()
         }
-        await waitUntil("the session's own address commits") {
-            self.isShowing(webView, address: sessionAddress)
-        }
+        await waitUntilLoaded("the session's own address loads", in: webView, at: sessionAddress)
 
         XCTAssertEqual(
             manager.refreshPlan(for: webView),
@@ -208,7 +225,7 @@ final class SessionRefreshRecoveryTests: XCTestCase {
             "A page with an address of its own refreshes by re-requesting that address"
         )
         manager.reload(webView)
-        await waitUntil("the refresh settles") { !webView.isLoading }
+        await waitUntilSettled("the refresh settles", in: webView)
         XCTAssertTrue(
             isShowing(webView, address: sessionAddress),
             "Refresh must never redirect an addressed page to the engine's address"
@@ -234,9 +251,11 @@ final class SessionRefreshRecoveryTests: XCTestCase {
             window.close()
         }
 
-        await waitUntil("the failure commits its page at the failed address") {
-            self.isShowing(webView, address: failedAddress)
-        }
+        await waitUntilLoaded(
+            "the failure loads its page at the failed address",
+            in: webView,
+            at: failedAddress
+        )
         guard case .reloadDocument(let retryAddress) = manager.refreshPlan(for: webView) else {
             XCTFail("A committed error page refreshes by re-requesting its own address")
             return
@@ -287,6 +306,49 @@ final class SessionRefreshRecoveryTests: XCTestCase {
         XCTAssertTrue(
             crashText?.contains(WebLoadError.Kind.contentProcessTerminated.message) == true,
             "The crash page must explain the failure"
+        )
+    }
+
+    /// A pinned-tab engine has no single engine address: each session opens
+    /// its own pinned address. Force reload and refresh recovery both resolve
+    /// the session address through `sessionURL`, so a slot must never answer
+    /// with the engine's own address.
+    func testPinnedSessionsResolveTheirOwnPinnedAddresses() throws {
+        let firstAddress = "https://pinned.example/one"
+        let secondAddress = "https://pinned.example/two"
+        let service = Service(
+            name: "Pinned Engine",
+            url: "https://pinned.example/engine",
+            engineType: .pinnedTabs,
+            pinnedTabURLs: [firstAddress, secondAddress],
+            focus_selector: "input"
+        )
+        let window = makeHostWindow()
+        let manager = makeManager(with: service, in: window)
+        let first = manager.getOrCreateWebView(
+            for: service,
+            sessionIndex: 0,
+            dragArea: nil,
+            loadImmediately: false
+        )
+        let second = manager.getOrCreateWebView(
+            for: service,
+            sessionIndex: 1,
+            dragArea: nil,
+            loadImmediately: false
+        )
+        defer {
+            manager.removeWebView(for: service, sessionIndex: 0)
+            manager.removeWebView(for: service, sessionIndex: 1)
+            window.close()
+        }
+
+        XCTAssertEqual(manager.sessionURL(for: first)?.absoluteString, firstAddress)
+        XCTAssertEqual(manager.sessionURL(for: second)?.absoluteString, secondAddress)
+        XCTAssertEqual(
+            manager.refreshPlan(for: second),
+            .loadSessionAddress(try XCTUnwrap(URL(string: secondAddress))),
+            "Refresh recovery in a pinned tab must target that tab's pinned address"
         )
     }
 }

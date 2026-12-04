@@ -324,6 +324,12 @@ extension Service {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// The address a session opens at: its slot's pinned address for a
+    /// pinned-tab engine, the engine's address otherwise.
+    func sessionAddress(for sessionIndex: Int) -> String? {
+        isPinnedTabs ? pinnedURL(for: sessionIndex) : url
+    }
+
     /// Session slots shown in the session selector. Single-URL engines show
     /// every slot; pinned-tab engines show only slots with a URL defined.
     /// The single gate for selector filtering on every platform.
