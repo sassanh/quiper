@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		915537A02EDAEB700024996F /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = 9155379F2EDAEB700024996F /* MarkdownUI */; };
-		915539032EDAE8C30024996F /* QuiperIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 915539022EDAE8C30024996F /* QuiperIcon.icns */; };
+		915539032EDAE8C30024996F /* Quiper/QuiperIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 915539022EDAE8C30024996F /* Quiper/QuiperIcon.icns */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -49,26 +49,6 @@
 		};
 /* End PBXContainerItemProxy section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		9155390F2EDAE8C30024996F /* Embed Login Item */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-				"$(BUILD_DIR)/../LinkHelperProducts/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)/QuiperLinkHelper.app",
-			);
-			name = "Embed Login Item";
-			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/$(PRODUCT_NAME).app/Contents/Library/LoginItems/$(QUIPER_LINK_HELPER_NAME)",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "set -e\n# The helper builds under its distinct product name QuiperLinkHelper, so the\n# products tree never holds a second bundle named Quiper.app (two same-named\n# bundles make xcodebuild's test-target app resolution race-prone). This\n# phase renames it into the host, under the name macOS shows for the helper\n# in System Settings' Default web browser menu.\nif [ ! -d \"$SCRIPT_INPUT_FILE_0\" ]; then\n\techo \"error: QuiperLinkHelper product not found at $SCRIPT_INPUT_FILE_0\" >&2\n\texit 1\nfi\n# The declared output name comes from QUIPER_LINK_HELPER_NAME. If that\n# setting were ever unset, the path would collapse to the LoginItems\n# directory itself and the copy would land inside it; refuse instead.\ncase \"$SCRIPT_OUTPUT_FILE_0\" in\n\t*.app) ;;\n\t*)\n\t\techo \"error: QUIPER_LINK_HELPER_NAME is unset; refusing to write $SCRIPT_OUTPUT_FILE_0\" >&2\n\t\texit 1\n\t\t;;\nesac\nLOGIN_ITEMS_DIR=\"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\nmkdir -p \"$LOGIN_ITEMS_DIR\"\n# Both known names: a rebuild must never leave the other configuration's\n# helper behind, still claiming web links under an entry of its own.\nrm -rf \"$LOGIN_ITEMS_DIR/Quiper.app\" \"$LOGIN_ITEMS_DIR/QuiperDev.app\"\ncp -R \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n# Only the nested copy - the one macOS points web links at - may claim the web\n# schemes. The standalone product registers with Launch Services on machines\n# that build or run it, and a web-scheme claim there would add an entry to\n# System Settings' Default web browser menu. Document types stay as built:\n# they open HTML files and never list a browser.\nplutil -insert CFBundleURLTypes -json '[{\"CFBundleTypeRole\":\"Editor\",\"CFBundleURLName\":\"app.sassanh.quiper.web\",\"CFBundleURLSchemes\":[\"http\",\"https\"]}]' \"$SCRIPT_OUTPUT_FILE_0/Contents/Info.plist\"\n# Re-sign the copy: the injected claim invalidates the signature the helper\n# target produced, and the host signs its nested code before this phase runs.\n# Entitlements come from the helper target's own signature (get-task-allow\n# in Debug) because the host seals this copy afterwards; nothing else\n# re-signs the nesting. A Developer ID identity gets a secure timestamp\n# so notarization sees a distribution-grade signature, while development\n# identities keep Xcode's timestamp=none and never call the timestamp\n# service.\ncase \"${CODE_SIGN_IDENTITY:-}\" in\n\t\"Developer ID Application\"*) TIMESTAMP_OPTION=\"--timestamp\" ;;\n\t*) TIMESTAMP_OPTION=\"--timestamp=none\" ;;\nesac\ncodesign --force --preserve-metadata=entitlements --options runtime \"$TIMESTAMP_OPTION\" --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
-			showEnvVarsInLog = 0;
-		};
-/* End PBXShellScriptBuildPhase section */
-
 /* Begin PBXFileReference section */
 		9155369A2EDAE8C30024996F /* Quiper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Quiper.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		915536A92EDAE8C50024996F /* QuiperTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuiperTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -77,11 +57,11 @@
 		9155381A2EDAE8C30024996F /* QuiperiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuiperiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		915538272EDAE8C30024996F /* QuiperiOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuiperiOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		915539012EDAE8C30024996F /* QuiperLinkHelper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QuiperLinkHelper.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		915539022EDAE8C30024996F /* QuiperIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Quiper/QuiperIcon.icns; sourceTree = "<group>"; };
+		915539022EDAE8C30024996F /* Quiper/QuiperIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Quiper/QuiperIcon.icns; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		915539052EDAE8C30024996F /* Exceptions for QuiperShared folder of "QuiperLinkHelper" target */ = {
+		915539052EDAE8C30024996F /* Exceptions for "QuiperShared" folder in "QuiperLinkHelper" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AddEngineSheet.swift,
@@ -101,17 +81,19 @@
 				NotificationMetadata.swift,
 				Notifications.swift,
 				PersistedSettingsMigration.swift,
+				"quiper-code-editor.html",
+				"quiper-code-editor.js",
 				QuiperSyncBrowser.swift,
 				QuiperSyncClient.swift,
 				QuiperSyncProtocol.swift,
 				QuiperSyncProvider.swift,
 				QuiperVersion.swift,
+				"Resources/ContentBlockers/adguard-extra.user.js",
 				Resources/ContentBlockers/ATTRIBUTION.txt,
-				Resources/ContentBlockers/GPL-3.0.txt,
-				Resources/ContentBlockers/adguard-extra.user.js,
-				Resources/ContentBlockers/block-youtube-ads.user.js,
-				Resources/ContentBlockers/blocker-ads.json,
-				Resources/ContentBlockers/blocker-privacy.json,
+				"Resources/ContentBlockers/block-youtube-ads.user.js",
+				"Resources/ContentBlockers/blocker-ads.json",
+				"Resources/ContentBlockers/blocker-privacy.json",
+				"Resources/ContentBlockers/GPL-3.0.txt",
 				RoutingRuleEditor.swift,
 				RuntimeEnvironment.swift,
 				SecureConfigHandling.swift,
@@ -123,12 +105,10 @@
 				WebNotificationBridge.swift,
 				WebScripts.swift,
 				Zoom.swift,
-				quiper-code-editor.html,
-				quiper-code-editor.js,
 			);
 			target = 915539062EDAE8C30024996F /* QuiperLinkHelper */;
 		};
-		915539112EDAE8C30024996F /* Exceptions for QuiperLinkHelper folder of "QuiperLinkHelper" target */ = {
+		915539112EDAE8C30024996F /* Exceptions for "QuiperLinkHelper" folder in "QuiperLinkHelper" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
@@ -156,7 +136,7 @@
 		915538102EDAE8C30024996F /* QuiperShared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				915539052EDAE8C30024996F /* Exceptions for QuiperShared folder of "QuiperLinkHelper" target */,
+				915539052EDAE8C30024996F /* Exceptions for "QuiperShared" folder in "QuiperLinkHelper" target */,
 			);
 			path = QuiperShared;
 			sourceTree = "<group>";
@@ -179,7 +159,7 @@
 		915539042EDAE8C30024996F /* QuiperLinkHelper */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				915539112EDAE8C30024996F /* Exceptions for QuiperLinkHelper folder of "QuiperLinkHelper" target */,
+				915539112EDAE8C30024996F /* Exceptions for "QuiperLinkHelper" folder in "QuiperLinkHelper" target */,
 			);
 			path = QuiperLinkHelper;
 			sourceTree = "<group>";
@@ -240,6 +220,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		914C2A3230BC5AAF005E5460 /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				915539022EDAE8C30024996F /* Quiper/QuiperIcon.icns */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		915536912EDAE8C20024996F = {
 			isa = PBXGroup;
 			children = (
@@ -253,6 +241,7 @@
 				915538102EDAE8C30024996F /* QuiperShared */,
 				915538112EDAE8C30024996F /* QuiperiOS */,
 				915539042EDAE8C30024996F /* QuiperLinkHelper */,
+				914C2A3230BC5AAF005E5460 /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -265,7 +254,7 @@
 				915538122EDAE8C30024996F /* QuiperiOS.app */,
 				9155381A2EDAE8C30024996F /* QuiperiOSTests.xctest */,
 				915538272EDAE8C30024996F /* QuiperiOSUITests.xctest */,
-				915539012EDAE8C30024996F /* Quiper.app */,
+				915539012EDAE8C30024996F /* QuiperLinkHelper.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -434,14 +423,14 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				915539042EDAE8C30024996F /* QuiperLinkHelper */,
 				915538102EDAE8C30024996F /* QuiperShared */,
+				915539042EDAE8C30024996F /* QuiperLinkHelper */,
 			);
 			name = QuiperLinkHelper;
 			packageProductDependencies = (
 			);
 			productName = Quiper;
-			productReference = 915539012EDAE8C30024996F /* Quiper.app */;
+			productReference = 915539012EDAE8C30024996F /* QuiperLinkHelper.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -556,11 +545,31 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				915539032EDAE8C30024996F /* QuiperIcon.icns in Resources */,
+				915539032EDAE8C30024996F /* Quiper/QuiperIcon.icns in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		9155390F2EDAE8C30024996F /* Embed Login Item */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(BUILD_DIR)/../LinkHelperProducts/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)/QuiperLinkHelper.app",
+			);
+			name = "Embed Login Item";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/$(PRODUCT_NAME).app/Contents/Library/LoginItems/$(QUIPER_LINK_HELPER_NAME)",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n# The helper builds under its distinct product name QuiperLinkHelper, so the\n# products tree never holds a second bundle named Quiper.app (two same-named\n# bundles make xcodebuild's test-target app resolution race-prone). This\n# phase renames it into the host, under the name macOS shows for the helper\n# in System Settings' Default web browser menu.\nif [ ! -d \"$SCRIPT_INPUT_FILE_0\" ]; then\n\techo \"error: QuiperLinkHelper product not found at $SCRIPT_INPUT_FILE_0\" >&2\n\texit 1\nfi\n# The declared output name comes from QUIPER_LINK_HELPER_NAME. If that\n# setting were ever unset, the path would collapse to the LoginItems\n# directory itself and the copy would land inside it; refuse instead.\ncase \"$SCRIPT_OUTPUT_FILE_0\" in\n\t*.app) ;;\n\t*)\n\t\techo \"error: QUIPER_LINK_HELPER_NAME is unset; refusing to write $SCRIPT_OUTPUT_FILE_0\" >&2\n\t\texit 1\n\t\t;;\nesac\nLOGIN_ITEMS_DIR=\"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\nmkdir -p \"$LOGIN_ITEMS_DIR\"\n# Both known names: a rebuild must never leave the other configuration's\n# helper behind, still claiming web links under an entry of its own.\nrm -rf \"$LOGIN_ITEMS_DIR/Quiper.app\" \"$LOGIN_ITEMS_DIR/QuiperDev.app\"\ncp -R \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n# Only the nested copy - the one macOS points web links at - may claim the web\n# schemes. The standalone product registers with Launch Services on machines\n# that build or run it, and a web-scheme claim there would add an entry to\n# System Settings' Default web browser menu. Document types stay as built:\n# they open HTML files and never list a browser.\nplutil -insert CFBundleURLTypes -json '[{\"CFBundleTypeRole\":\"Editor\",\"CFBundleURLName\":\"app.sassanh.quiper.web\",\"CFBundleURLSchemes\":[\"http\",\"https\"]}]' \"$SCRIPT_OUTPUT_FILE_0/Contents/Info.plist\"\n# Re-sign the copy: the injected claim invalidates the signature the helper\n# target produced, and the host signs its nested code before this phase runs.\n# Entitlements come from the helper target's own signature (get-task-allow\n# in Debug) because the host seals this copy afterwards; nothing else\n# re-signs the nesting. A Developer ID identity gets a secure timestamp\n# so notarization sees a distribution-grade signature, while development\n# identities keep Xcode's timestamp=none and never call the timestamp\n# service.\ncase \"${CODE_SIGN_IDENTITY:-}\" in\n\t\"Developer ID Application\"*) TIMESTAMP_OPTION=\"--timestamp\" ;;\n\t*) TIMESTAMP_OPTION=\"--timestamp=none\" ;;\nesac\ncodesign --force --preserve-metadata=entitlements --options runtime \"$TIMESTAMP_OPTION\" --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		915536962EDAE8C30024996F /* Sources */ = {
@@ -804,7 +813,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -862,7 +871,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -903,7 +912,7 @@
 					"$(BUILT_PRODUCTS_DIR)/Quiper.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0.1;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.QuiperTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -936,7 +945,7 @@
 					"$(BUILT_PRODUCTS_DIR)/Quiper.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0.1;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.QuiperTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -962,7 +971,7 @@
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0.1;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.QuiperUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -988,7 +997,7 @@
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0.1;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.QuiperUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -1008,7 +1017,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = QuiperiOS/QuiperiOS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = WZQY49K84N;
 				ENABLE_APPINTENTS_METADATA_GENERATION = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1029,7 +1038,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.QuiperiOSDev;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1050,7 +1059,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = QuiperiOS/QuiperiOS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = WZQY49K84N;
 				ENABLE_APPINTENTS_METADATA_GENERATION = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1071,7 +1080,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.QuiperiOS;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1178,11 +1187,12 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/../LinkHelperProducts/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)";
 				CURRENT_PROJECT_VERSION = 2;
 				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = 37VHNGD6EP;
 				ENABLE_APPINTENTS_METADATA_GENERATION = NO;
 				ENABLE_DEBUG_DYLIB = NO;
-				DEVELOPMENT_TEAM = 37VHNGD6EP;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = QuiperLinkHelper/Info.plist;
@@ -1195,15 +1205,14 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
 					AppIntents,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "app.sassanh.quiper.QuiperDev.LinkHelper";
+				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.QuiperDev.LinkHelper;
 				PRODUCT_NAME = QuiperLinkHelper;
-				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/../LinkHelperProducts/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -1221,11 +1230,12 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/../LinkHelperProducts/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)";
 				CURRENT_PROJECT_VERSION = 2;
 				DEAD_CODE_STRIPPING = YES;
-				ENABLE_APPINTENTS_METADATA_GENERATION = NO;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = WZQY49K84N;
+				ENABLE_APPINTENTS_METADATA_GENERATION = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = QuiperLinkHelper/Info.plist;
@@ -1238,15 +1248,14 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
-				MARKETING_VERSION = 8.0.1;
+				MARKETING_VERSION = 8.1.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
 					AppIntents,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "app.sassanh.quiper.Quiper.LinkHelper";
+				PRODUCT_BUNDLE_IDENTIFIER = app.sassanh.quiper.Quiper.LinkHelper;
 				PRODUCT_NAME = QuiperLinkHelper;
-				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/../LinkHelperProducts/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -1266,15 +1275,6 @@
 			buildConfigurations = (
 				915536BB2EDAE8C50024996F /* Debug */,
 				915536BC2EDAE8C50024996F /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		9155390A2EDAE8C30024996F /* Build configuration list for PBXNativeTarget "QuiperLinkHelper" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				9155390B2EDAE8C30024996F /* Debug */,
-				9155390C2EDAE8C30024996F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -1329,6 +1329,15 @@
 			buildConfigurations = (
 				9155382E2EDAE8C30024996F /* Debug */,
 				9155382F2EDAE8C30024996F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9155390A2EDAE8C30024996F /* Build configuration list for PBXNativeTarget "QuiperLinkHelper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9155390B2EDAE8C30024996F /* Debug */,
+				9155390C2EDAE8C30024996F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
