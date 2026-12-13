@@ -829,6 +829,35 @@ final class WebViewContextMenuTests: XCTestCase {
         XCTAssertNil(predicted(target: "sidebar", decision: .openExternal))
     }
 
+    func testClickGestureAnswersOnlyForTheClickThatCausedTheRequest() {
+        var gesture = ClickGesture()
+        let clickedAt = Date()
+        // A request no click caused — a page opening a window on load or from
+        // a timer — inherits nothing.
+        XCTAssertEqual(gesture.modifiers(at: clickedAt), .none)
+
+        let option = ClickModifiers(optionPressed: true)
+        gesture.record(option, at: clickedAt)
+        XCTAssertEqual(gesture.modifiers(at: clickedAt), option)
+        // The ask trails the click across processes; the allowance covers it.
+        XCTAssertEqual(gesture.modifiers(at: clickedAt.addingTimeInterval(ClickGesture.deliveryAllowance)), option)
+        // Past the allowance the click no longer answers anything.
+        XCTAssertEqual(
+            gesture.modifiers(at: clickedAt.addingTimeInterval(ClickGesture.deliveryAllowance + 0.01)),
+            .none
+        )
+
+        // The newest click is the one a later request answers, and it can
+        // carry no modifiers: a bare click records them just like a held one.
+        gesture.record(.none, at: clickedAt.addingTimeInterval(0.5))
+        XCTAssertEqual(gesture.modifiers(at: clickedAt.addingTimeInterval(0.6)), .none)
+        gesture.record(ClickModifiers(commandPressed: true, shiftPressed: true), at: clickedAt.addingTimeInterval(0.7))
+        XCTAssertEqual(
+            gesture.modifiers(at: clickedAt.addingTimeInterval(0.8)),
+            ClickModifiers(commandPressed: true, shiftPressed: true)
+        )
+    }
+
     func testPlainClickEmphasisPicksTheHeldCombination() {
         let matrix = PlainClickEmphasis(
             bare: .openHere,

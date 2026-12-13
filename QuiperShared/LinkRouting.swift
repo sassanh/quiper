@@ -3,7 +3,7 @@ import Foundation
 /// The pointer modifiers a link click carries, platform-neutral: the macOS
 /// click pipeline reads them from the click, bare clicks and platforms
 /// without them stay empty.
-struct ClickModifiers {
+struct ClickModifiers: Equatable {
     var commandPressed: Bool
     var optionPressed: Bool
     var shiftPressed: Bool

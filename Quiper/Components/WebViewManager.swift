@@ -3650,6 +3650,19 @@ extension WebViewManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate
             }
             return nil
         }
+        // A page-driven new-window request — a click handler's `window.open` —
+        // arrives as `.other` with no modifiers of WebKit's own, so the click
+        // the webview saw is the only record of what the user held. Held
+        // modifiers act on it exactly as on a link: ⌥ opens it right here,
+        // ⌘⌥ sends it to the system browser, and ⌘⇧ opens it privately,
+        // through the same execution point as every other frame; ⌘ and a bare
+        // click keep the popup.
+        if navigationAction.navigationType == .other,
+           let forced = RoutingResolver.modifierDecision(modifiers: recentClickModifiers(in: webView)),
+           forced != .openNewWindow {
+            performForcedClickAction(forced, for: url, service: service, in: webView)
+            return nil
+        }
         // Explicit new-window requests (context-menu "Open Link in New
         // Window", target=_blank, window.open) always open a Quiper popup.
         // Link routing decides plain left-clicks in decidePolicyFor; applying
@@ -4597,11 +4610,19 @@ extension WebViewManager: WebViewContextMenuDelegate {
         openInPopup(url: url, service: service, configuration: opener.configuration, parentWindow: parentWindow, opener: opener)
     }
 
+    /// The modifiers of the click that a new-window request answers, read
+    /// from the webview that saw it. Any other webview has no click record.
+    private func recentClickModifiers(in webView: WKWebView) -> ClickModifiers {
+        (webView as? ContextMenuWebView)?.recentClickModifiers ?? .none
+    }
+
     /// Performs what a held ⌘/⌥/⇧ forces on a link click — the single
     /// execution point shared by every frame path, so a modifier can only
     /// ever mean one thing. ⌥ performs the explicit Open Link Here action
     /// itself, exactly what its context-menu item does. The caller has
-    /// already cancelled the click.
+    /// already dropped the click's own navigation: a link click cancelled in
+    /// `decidePolicyFor`, or a page-driven new-window request answered with
+    /// no popup.
     private func performForcedClickAction(_ action: RoutingResolver.Decision, for url: URL, service: Service, in webView: WKWebView) {
         switch action {
         case .openHere:

@@ -72,14 +72,43 @@ extension WebViewContextMenuDelegate {
     func webViewDidCloseContextMenu(_ webView: WKWebView) {}
 }
 
-/// Session webview that edits WebKit's native context menu. WebKit exposes
-/// no delegate API for this on macOS, but the native menu passes through
-/// `NSView.willOpenMenu`, where items can be added to (never replacing) what
-/// WebKit built. Link items replace WebKit's default Open-Link items when the
-/// menu was built for a link; Suggest Selector sits right after Inspect. If a
-/// future macOS stops routing the menu through here, the native menu simply
-/// shows without our items: degradation is a missing item, never a broken
-/// menu.
+/// The click a new-window request answers. WebKit reports a link click's
+/// modifiers on the request itself, but a page-driven `window.open` from a
+/// click handler arrives as a navigation with none: the click the webview saw
+/// is then the only record of what the user held. Only a click this recent
+/// answers, so a request no click caused — a page opening a window on load or
+/// from a timer — cannot inherit an earlier click's modifiers.
+struct ClickGesture {
+    /// How long after a click its new-window request can still arrive. The
+    /// ask crosses into the UI process, so it trails the click; it follows
+    /// within a frame in practice, and the same allowance covers a context
+    /// menu's link posting (`ContextLinkRecording.menuDeliveryAllowance`).
+    static let deliveryAllowance: TimeInterval = 1
+
+    private var modifiers: ClickModifiers?
+    private var recordedAt: Date?
+
+    mutating func record(_ modifiers: ClickModifiers, at moment: Date = Date()) {
+        self.modifiers = modifiers
+        recordedAt = moment
+    }
+
+    func modifiers(at moment: Date = Date()) -> ClickModifiers {
+        guard let modifiers, let recordedAt,
+              moment.timeIntervalSince(recordedAt) <= Self.deliveryAllowance
+        else { return .none }
+        return modifiers
+    }
+}
+
+/// Session webview that records what each click carried and edits WebKit's
+/// native context menu. WebKit exposes no delegate API for the menu on macOS,
+/// but the native menu passes through `NSView.willOpenMenu`, where items can
+/// be added to (never replacing) what WebKit built. Link items replace
+/// WebKit's default Open-Link items when the menu was built for a link; Suggest
+/// Selector sits right after Inspect. If a future macOS stops routing the menu
+/// through here, the native menu simply shows without our items: degradation
+/// is a missing item, never a broken menu.
 @MainActor
 final class ContextMenuWebView: WKWebView {
     static let suggestSelectorItemIdentifier = NSUserInterfaceItemIdentifier("quiper-suggest-selector")
@@ -114,6 +143,28 @@ final class ContextMenuWebView: WKWebView {
     /// The menu the watch ticks for — read from the main actor so the
     /// timer's closure never captures the menu itself.
     private weak var watchedMenu: NSMenu?
+    /// The click WebKit's next new-window request answers. A page-driven
+    /// `window.open` from a click handler arrives as a navigation with no
+    /// modifiers of its own, so the click this view saw is the only record of
+    /// what the user held.
+    private var clickGesture = ClickGesture()
+
+    /// The modifiers of the click that caused the new-window request at hand,
+    /// or `.none` when no click is recent enough to have caused it.
+    var recentClickModifiers: ClickModifiers { clickGesture.modifiers() }
+
+    /// A click's modifiers belong to what that click starts, not to however
+    /// the keyboard sits later. Both halves are recorded because a page may
+    /// answer either one with a `window.open`.
+    override func mouseDown(with event: NSEvent) {
+        clickGesture.record(ClickModifiers(event.modifierFlags))
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        clickGesture.record(ClickModifiers(event.modifierFlags))
+        super.mouseUp(with: event)
+    }
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
