@@ -174,13 +174,7 @@ enum DefaultEngineDefinitions {
                   "button[aria-label='New chat']"
                 ];
                 const activeTemporarySelectors = [
-                  ".temp-chat-on button[aria-label='Temporary chat']",
-                  ".temp-chat-on [aria-label='Temporary chat']",
-                  "button[aria-label='Turn off temporary chat']",
-                  "[aria-label='Turn off temporary chat']",
-                  "button[aria-label='Temporary chat'].temp-chat-on",
-                  "button[aria-label='Temporary chat'][aria-pressed='true']",
-                  "[aria-label='Temporary chat'][aria-checked='true']"
+                  ".temp-chat-button button[aria-label='Turn off temporary chat']",
                 ];
 
                 function geminiTemporaryActive() {
@@ -222,17 +216,10 @@ enum DefaultEngineDefinitions {
                 DefaultEngineDefinitions.newTemporarySessionActionID: """
                 \(DefaultEngineDefinitions.actionScriptHelpers)
                 const temporarySelectors = [
-                  "button[aria-label='Temporary chat']",
-                  "[aria-label='Temporary chat']"
+                  ".temp-chat-button button[aria-label='Turn on temporary chat']",
                 ];
                 const activeTemporarySelectors = [
-                  ".temp-chat-on button[aria-label='Temporary chat']",
-                  ".temp-chat-on [aria-label='Temporary chat']",
-                  "button[aria-label='Turn off temporary chat']",
-                  "[aria-label='Turn off temporary chat']",
-                  "button[aria-label='Temporary chat'].temp-chat-on",
-                  "button[aria-label='Temporary chat'][aria-pressed='true']",
-                  "[aria-label='Temporary chat'][aria-checked='true']"
+                  ".temp-chat-button button[aria-label='Turn off temporary chat']",
                 ];
                 const newChatSelectors = [
                   "a[aria-label='New chat'].gem-nav-list-item",
