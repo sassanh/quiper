@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		9E5B100D2EDB00000024996F /* QuiperEngineShell in Embed Engine Shell */ = {isa = PBXBuildFile; fileRef = 9E5B10012EDB00000024996F /* QuiperEngineShell */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		915537A02EDAEB700024996F /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = 9155379F2EDAEB700024996F /* MarkdownUI */; };
 		915539032EDAE8C30024996F /* Quiper/QuiperIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 915539022EDAE8C30024996F /* Quiper/QuiperIcon.icns */; };
 /* End PBXBuildFile section */
@@ -47,7 +48,28 @@
 			remoteGlobalIDString = 915539062EDAE8C30024996F;
 			remoteInfo = QuiperLinkHelper;
 		};
+		9E5B100A2EDB00000024996F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 915536922EDAE8C20024996F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9E5B10042EDB00000024996F;
+			remoteInfo = QuiperEngineShell;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		9E5B100C2EDB00000024996F /* Embed Engine Shell */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				9E5B100D2EDB00000024996F /* QuiperEngineShell in Embed Engine Shell */,
+			);
+			name = "Embed Engine Shell";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		9155369A2EDAE8C30024996F /* Quiper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Quiper.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -57,6 +79,7 @@
 		9155381A2EDAE8C30024996F /* QuiperiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuiperiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		915538272EDAE8C30024996F /* QuiperiOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuiperiOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		915539012EDAE8C30024996F /* QuiperLinkHelper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QuiperLinkHelper.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9E5B10012EDB00000024996F /* QuiperEngineShell */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = QuiperEngineShell; sourceTree = BUILT_PRODUCTS_DIR; };
 		915539022EDAE8C30024996F /* Quiper/QuiperIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Quiper/QuiperIcon.icns; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -164,6 +187,16 @@
 			path = QuiperLinkHelper;
 			sourceTree = "<group>";
 		};
+		9E5B10022EDB00000024996F /* QuiperEngineShell */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = QuiperEngineShell;
+			sourceTree = "<group>";
+		};
+		9E5B10032EDB00000024996F /* QuiperEngineSandbox */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = QuiperEngineSandbox;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -217,6 +250,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9E5B10062EDB00000024996F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -241,6 +281,8 @@
 				915538102EDAE8C30024996F /* QuiperShared */,
 				915538112EDAE8C30024996F /* QuiperiOS */,
 				915539042EDAE8C30024996F /* QuiperLinkHelper */,
+				9E5B10022EDB00000024996F /* QuiperEngineShell */,
+				9E5B10032EDB00000024996F /* QuiperEngineSandbox */,
 				914C2A3230BC5AAF005E5460 /* Recovered References */,
 			);
 			sourceTree = "<group>";
@@ -255,6 +297,7 @@
 				9155381A2EDAE8C30024996F /* QuiperiOSTests.xctest */,
 				915538272EDAE8C30024996F /* QuiperiOSUITests.xctest */,
 				915539012EDAE8C30024996F /* QuiperLinkHelper.app */,
+				9E5B10012EDB00000024996F /* QuiperEngineShell */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -277,15 +320,18 @@
 				915536972EDAE8C30024996F /* Frameworks */,
 				915536982EDAE8C30024996F /* Resources */,
 				9155390F2EDAE8C30024996F /* Embed Login Item */,
+				9E5B100C2EDB00000024996F /* Embed Engine Shell */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				9155390E2EDAE8C30024996F /* PBXTargetDependency */,
+				9E5B100B2EDB00000024996F /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				9155369C2EDAE8C30024996F /* Quiper */,
 				915538102EDAE8C30024996F /* QuiperShared */,
+				9E5B10032EDB00000024996F /* QuiperEngineSandbox */,
 			);
 			name = Quiper;
 			packageProductDependencies = (
@@ -433,6 +479,28 @@
 			productReference = 915539012EDAE8C30024996F /* QuiperLinkHelper.app */;
 			productType = "com.apple.product-type.application";
 		};
+		9E5B10042EDB00000024996F /* QuiperEngineShell */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9E5B10092EDB00000024996F /* Build configuration list for PBXNativeTarget "QuiperEngineShell" */;
+			buildPhases = (
+				9E5B10052EDB00000024996F /* Sources */,
+				9E5B10062EDB00000024996F /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				9E5B10022EDB00000024996F /* QuiperEngineShell */,
+				9E5B10032EDB00000024996F /* QuiperEngineSandbox */,
+			);
+			name = QuiperEngineShell;
+			packageProductDependencies = (
+			);
+			productName = QuiperEngineShell;
+			productReference = 9E5B10012EDB00000024996F /* QuiperEngineShell */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -468,6 +536,9 @@
 					915539062EDAE8C30024996F = {
 						CreatedOnToolsVersion = 26.1.1;
 					};
+					9E5B10042EDB00000024996F = {
+						CreatedOnToolsVersion = 26.1.1;
+					};
 				};
 			};
 			buildConfigurationList = 915536952EDAE8C20024996F /* Build configuration list for PBXProject "Quiper" */;
@@ -489,6 +560,7 @@
 			targets = (
 				915536992EDAE8C30024996F /* Quiper */,
 				915539062EDAE8C30024996F /* QuiperLinkHelper */,
+				9E5B10042EDB00000024996F /* QuiperEngineShell */,
 				915536A82EDAE8C50024996F /* QuiperTests */,
 				915536B22EDAE8C50024996F /* QuiperUITests */,
 				915538132EDAE8C30024996F /* QuiperiOS */,
@@ -621,6 +693,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9E5B10052EDB00000024996F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -648,6 +727,11 @@
 			isa = PBXTargetDependency;
 			target = 915539062EDAE8C30024996F /* QuiperLinkHelper */;
 			targetProxy = 9155390D2EDAE8C30024996F /* PBXContainerItemProxy */;
+		};
+		9E5B100B2EDB00000024996F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9E5B10042EDB00000024996F /* QuiperEngineShell */;
+			targetProxy = 9E5B100A2EDB00000024996F /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1267,6 +1351,53 @@
 			};
 			name = Release;
 		};
+		9E5B10072EDB00000024996F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = 37VHNGD6EP;
+				ENABLE_APPINTENTS_METADATA_GENERATION = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.6;
+				MARKETING_VERSION = 8.1.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		9E5B10082EDB00000024996F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 2;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = "";
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = WZQY49K84N;
+				ENABLE_APPINTENTS_METADATA_GENERATION = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.6;
+				MARKETING_VERSION = 8.1.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1338,6 +1469,15 @@
 			buildConfigurations = (
 				9155390B2EDAE8C30024996F /* Debug */,
 				9155390C2EDAE8C30024996F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9E5B10092EDB00000024996F /* Build configuration list for PBXNativeTarget "QuiperEngineShell" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9E5B10072EDB00000024996F /* Debug */,
+				9E5B10082EDB00000024996F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -84,12 +84,25 @@ if [ ! -d "$APP_PATH" ]; then
 	exit 1
 fi
 
+# The engine shell helper is the terminal's entry point and nested signed
+# code: a build that dropped it must fail here, not at the first terminal.
+ENGINE_SHELL_PATH="$APP_PATH/Contents/MacOS/QuiperEngineShell"
+if [ ! -f "$ENGINE_SHELL_PATH" ]; then
+	echo "❌ Error: QuiperEngineShell not found at $ENGINE_SHELL_PATH"
+	exit 1
+fi
+
 # The release artifact must run natively on both Apple silicon and Intel;
 # refuse to ship a build that lost either slice.
 if [ "$CONFIGURATION" = "Release" ]; then
 	BUILT_ARCHS=$(lipo -archs "$APP_PATH/Contents/MacOS/$APP_NAME" 2>/dev/null || true)
 	if [[ "$BUILT_ARCHS" != *arm64* || "$BUILT_ARCHS" != *x86_64* ]]; then
 		echo "❌ Error: $APP_NAME is not universal (architectures: ${BUILT_ARCHS:-unknown})"
+		exit 1
+	fi
+	HELPER_ARCHS=$(lipo -archs "$ENGINE_SHELL_PATH" 2>/dev/null || true)
+	if [[ "$HELPER_ARCHS" != *arm64* || "$HELPER_ARCHS" != *x86_64* ]]; then
+		echo "❌ Error: QuiperEngineShell is not universal (architectures: ${HELPER_ARCHS:-unknown})"
 		exit 1
 	fi
 fi
@@ -117,6 +130,11 @@ if [ "$SIGNING_IDENTITY" != "-" ] && command -v codesign >/dev/null 2>&1; then
 				codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$helper"
 			fi
 		done
+		# The engine shell helper does not need the host's entitlements, but as
+		# nested code it must carry its own distribution-grade signature before
+		# the outer seal is applied.
+		ENGINE_SHELL="$APP_NAME.app/Contents/MacOS/QuiperEngineShell"
+		codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$ENGINE_SHELL"
 		codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" --entitlements "$XCENT" "$APP_NAME.app"
 	fi
 fi

@@ -136,7 +136,7 @@ final class EncryptedVolumeManager {
         let fileManager = FileManager.default
         
         if isMounted(for: serviceID) {
-            markUnlocked(serviceID)
+            try adoptMountedVolume(for: serviceID)
             return
         }
         
@@ -200,8 +200,52 @@ final class EncryptedVolumeManager {
             try? fileManager.removeItem(at: tempBackupURL)
         }
         
+        try adoptMountedVolume(for: serviceID)
+    }
+
+    /// Settles a volume that is now usable, whether this call mounted it or
+    /// it was already mounted when the call began: keeps Spotlight out and
+    /// hands the layout to `settleMountedVolume(for:layout:)`. Every path
+    /// that makes a volume usable ends here so the migration cannot be
+    /// skipped by a volume that outlived a restart.
+    private func adoptMountedVolume(for serviceID: UUID) throws {
         ensureSpotlightExclusion(for: serviceID, includeMountPoint: true)
+        try settleMountedVolume(
+            for: serviceID,
+            layout: EngineSandboxLayout.layout(in: getMountPointURL(for: serviceID))
+        )
+    }
+
+    /// Moves pre-sandbox downloads into the engine's jailed home and marks the
+    /// engine unlocked only once the move succeeded. A throw leaves the engine
+    /// locked so the next unlock retries the migration instead of pointing
+    /// downloads at a new folder while files stay hidden in the legacy one.
+    func settleMountedVolume(for serviceID: UUID, layout: EngineSandboxLayout) throws {
+        let outcome: EngineSandboxDownloadsMigration.Outcome
+        do {
+            outcome = try EngineSandboxDownloadsMigration.run(for: layout)
+        } catch {
+            NSLog(
+                "[VolumeManager] Could not move downloads into %@ for service %@: %@",
+                layout.downloadsURL.path, serviceID.uuidString, error.localizedDescription
+            )
+            throw DownloadsMigrationError(underlying: error)
+        }
+        if !outcome.moved.isEmpty || !outcome.kept.isEmpty {
+            NSLog(
+                "[VolumeManager] Moved %d downloads into %@ for service %@; left %d in the engine directory",
+                outcome.moved.count, layout.downloadsURL.path, serviceID.uuidString, outcome.kept.count
+            )
+        }
         markUnlocked(serviceID)
+    }
+
+    private struct DownloadsMigrationError: LocalizedError {
+        let underlying: Error
+
+        var errorDescription: String? {
+            "Couldn't move the engine's downloads into its sandbox. \(underlying.localizedDescription) The engine stayed locked; fix the engine storage and unlock again."
+        }
     }
 
     private func legacyBundleMessage(for serviceID: UUID) -> String {

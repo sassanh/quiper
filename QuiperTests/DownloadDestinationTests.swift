@@ -126,13 +126,17 @@ struct DownloadDestinationTests {
         #expect(directory.path.contains(NSHomeDirectory()))
     }
 
-    @Test func secureStorageDownloadsDirectory_LivesInsideTheMountPoint() {
+    /// Secure downloads land in the jailed home the engine's sandboxed shell
+    /// owns, not beside the WebKit store at the engine directory's root.
+    @Test func secureStorageDownloadsDirectory_LivesInsideTheSandboxHome() {
         let engineID = UUID()
 
         let directory = DownloadDestination.secureStorageDownloadsDirectory(for: engineID)
 
         #expect(directory.lastPathComponent == "Downloads")
-        #expect(directory.path.contains("WebsiteDataStore/\(engineID.uuidString)"))
+        #expect(
+            directory.path.hasSuffix("WebsiteDataStore/\(engineID.uuidString)/sandbox/home/Downloads")
+        )
     }
 
     @Test func canOpenDownloadsFolder_LocksWithTheEngineStorage() {

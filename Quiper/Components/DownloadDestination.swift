@@ -93,11 +93,13 @@ enum DownloadDestination {
         return .success(directory)
     }
 
-    /// Downloads folder inside the engine's mounted secure storage.
+    /// Downloads folder inside the engine's mounted secure storage: the
+    /// jailed home that the engine's sandboxed shell also owns, so a file
+    /// downloaded by the page and a file written by the shell land in the
+    /// same place.
     static func secureStorageDownloadsDirectory(for serviceID: UUID) -> URL {
-        EncryptedVolumeManager.shared
-            .getMountPointURL(for: serviceID)
-            .appendingPathComponent("Downloads", isDirectory: true)
+        let engineDirectory = EncryptedVolumeManager.shared.getMountPointURL(for: serviceID)
+        return EngineSandboxLayout.layout(in: engineDirectory).downloadsURL
     }
 
     /// Whether this engine's downloads folder can be opened right now. Every
