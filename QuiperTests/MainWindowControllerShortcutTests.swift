@@ -232,6 +232,52 @@ final class MainWindowControllerShortcutTests: XCTestCase {
         XCTAssertTrue(manager.getPopupSnapshotState().isEmpty)
     }
 
+    func testTerminalPopupTakesTypingFocusWhenHostedAndOnKeyDown() throws {
+        let controller = makeController()
+        let service = controller.services[0]
+        let fixture = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 0
+        )
+        let popup = fixture.popup
+        let view = fixture.view
+        defer {
+            popup.close()
+            controller.webViewManager?.removeWebView(for: service, sessionIndex: 0)
+            controller.window?.orderOut(nil)
+        }
+
+        XCTAssertTrue(popup.initialFirstResponder === view)
+        XCTAssertTrue(popup.firstResponder === view)
+
+        let decoy = TypingFocusDecoyView(frame: .zero)
+        popup.contentView?.addSubview(decoy)
+        XCTAssertTrue(popup.makeFirstResponder(decoy))
+        XCTAssertTrue(popup.firstResponder === decoy)
+
+        popup.windowDidBecomeKey(
+            Notification(name: NSWindow.didBecomeKeyNotification, object: popup)
+        )
+        XCTAssertTrue(popup.firstResponder === view)
+
+        XCTAssertTrue(popup.makeFirstResponder(decoy))
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: popup.windowNumber,
+            context: nil,
+            characters: "a",
+            charactersIgnoringModifiers: "a",
+            isARepeat: false,
+            keyCode: 0
+        ))
+        popup.keyDown(with: event)
+        XCTAssertTrue(popup.firstResponder === view)
+    }
+
     func testCommandBackspaceClosesOnlyOwningSessionsTerminalPopup() throws {
         let controller = makeController()
         controller.switchSession(to: 0)
@@ -598,4 +644,8 @@ final class MainWindowControllerShortcutTests: XCTestCase {
             keyCode: digitKeyCode
         )!
     }
+}
+
+private final class TypingFocusDecoyView: NSView {
+    override var acceptsFirstResponder: Bool { true }
 }

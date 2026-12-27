@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **Typing in a New Terminal Starts Immediately**: Opening a session terminal now puts the keyboard in the shell right away, so the first characters you type go there instead of vanishing until you click the window, use Find, or hide and show Quiper.
 - **Gemini Temporary Chat Actions Use the Current Toggle**: Starting a temporary chat and switching back to a normal chat now target Gemini's dedicated temporary-chat button, matching its current on/off labels instead of stale sidebar selectors.
 - **Back Leaves a Failed Page for the Page It Came From**: A page that fails to load now sits in history at the address that failed, so Back returns to the page you were on instead of skipping past it, Forward goes to the failed address, and the address bar shows it.
 - **Refresh Retries a Failed Page**: Refreshing a failed page — the toolbar button, ⌘R, or the Retry button on the page — re-requests the address that failed instead of reloading the page hidden behind it, and a retry that fails again updates that one history entry instead of stacking another.

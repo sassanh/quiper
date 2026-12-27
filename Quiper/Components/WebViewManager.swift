@@ -2138,6 +2138,7 @@ final class WebViewManager: NSObject {
             setPopupVisibility(token: token, hidden: true)
         } else {
             KeyFocusGate.shared.focus(popupWindow)
+            focusPopupContent(popupWindow)
             popupWindow.display()
         }
         return token
@@ -3205,6 +3206,13 @@ final class WebViewManager: NSObject {
 @MainActor
 final class PopupWindow: NSWindow, NSWindowDelegate {
     override func keyDown(with event: NSEvent) {
+        if let terminalView = hostedTerminalView {
+            if firstResponder !== terminalView {
+                makeFirstResponder(terminalView)
+            }
+            terminalView.keyDown(with: event)
+            return
+        }
         // WebKit has already routed the key to the page. The page may perform
         // its default action while still reporting the event as unhandled;
         // NSWindow's fallback would then beep. A web surface stays silent.
@@ -3468,6 +3476,8 @@ final class PopupWindow: NSWindow, NSWindowDelegate {
         terminalView.frame = webContentFrame
         terminalView.autoresizingMask = [.width, .height]
         contentView?.addSubview(terminalView, positioned: .below, relativeTo: toolbarView)
+        initialFirstResponder = terminalView
+        makeFirstResponder(terminalView)
     }
 
     /// Mirrors the window title into the toolbar label; a borderless
@@ -3630,6 +3640,13 @@ final class PopupWindow: NSWindow, NSWindowDelegate {
             minSize = NSSize(width: Constants.WINDOW_MIN_WIDTH, height: Constants.WINDOW_MIN_HEIGHT)
             maxSize = expandedMaxSize
         }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let terminalView = hostedTerminalView else { return }
+        if firstResponder is NSText || firstResponder is NSSearchField { return }
+        if firstResponder === terminalView { return }
+        makeFirstResponder(terminalView)
     }
 
     /// A drag on a minimized strip's edges: the settled bounds pin the
