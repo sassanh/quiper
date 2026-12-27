@@ -46,6 +46,71 @@ struct TabSurvivalTests {
         #expect(decoded.tabTitles[serviceID]?[2] == "Restored chat")
     }
 
+    @Test func persistedPopupState_TerminalIdentityRoundTripsWithoutURL() throws {
+        let serviceID = UUID()
+        let terminal = PersistedPopupState(
+            serviceID: serviceID, sessionIndex: 2,
+            url: "",
+            frameX: 10, frameY: 20, frameWidth: 500, frameHeight: 400,
+            isMinimized: true, isTerminal: true
+        )
+        let page = PersistedPopupState(
+            serviceID: serviceID, sessionIndex: 2,
+            url: "",
+            frameX: 10, frameY: 20, frameWidth: 500, frameHeight: 400
+        )
+        #expect(terminal != page)
+        #expect(!terminal.hasSameOwnerAndURL(as: page))
+        #expect(!page.hasSameOwnerAndURL(as: terminal))
+
+        let data = try JSONEncoder().encode(terminal)
+        let decoded = try JSONDecoder().decode(PersistedPopupState.self, from: data)
+        #expect(decoded == terminal)
+        #expect(decoded.isMinimized == true)
+        #expect(decoded.isTerminal == true)
+
+        let pageData = try JSONEncoder().encode(page)
+        let pageObject = try JSONSerialization.jsonObject(with: pageData) as? [String: Any]
+        #expect(pageObject?["isTerminal"] == nil)
+
+        let legacy = try #require(
+            """
+            {"serviceID":"\(serviceID.uuidString)","sessionIndex":2,"url":"https://example.com","frameX":10,"frameY":20,"frameWidth":500,"frameHeight":400}
+            """.data(using: .utf8)
+        )
+        #expect(try JSONDecoder().decode(PersistedPopupState.self, from: legacy).isTerminal == nil)
+
+        var state = PersistedTabState()
+        state.openTabs = [serviceID: [2: "https://gemini.google.com/chat"]]
+        state.popups = [terminal]
+        let stateData = try JSONEncoder().encode(state)
+        let decodedState = try JSONDecoder().decode(PersistedTabState.self, from: stateData)
+        #expect(decodedState.popups == [terminal])
+
+        // The settings file's own decode path must carry terminal popups too.
+        struct Wrapper: Decodable {
+            let state: PersistedTabState
+            init(from decoder: Decoder) throws {
+                state = try MainActor.assumeIsolated {
+                    try PersistedTabState.decode(from: decoder, services: []).state
+                }
+            }
+        }
+        let viaSettings = try JSONDecoder().decode(Wrapper.self, from: stateData).state
+        #expect(viaSettings.popups == [terminal])
+
+        let secure = SecureTabState(
+            activeIndex: 2,
+            openTabs: [2: "https://secure.example/chat"],
+            tabTitles: nil, tabInputs: nil,
+            tabPromptHistories: nil, tabPromptHistoryEnabledOverrides: nil,
+            popups: [terminal]
+        )
+        let secureData = try JSONEncoder().encode(secure)
+        let secureDecoded = try JSONDecoder().decode(SecureTabState.self, from: secureData)
+        #expect(secureDecoded.popups == [terminal])
+    }
+
     @Test func persistedTabState_Codable_WithInputs() throws {
         let serviceID = UUID()
         let inputState = TabInputState(text: "Hello World", isContentEditable: true, start: 5, end: 11)
@@ -488,5 +553,156 @@ struct TabSurvivalTests {
 
         #expect(decoded.popups == nil)
         #expect(decoded.openTabs[0] == "https://gemini.google.com/chat")
+    }
+
+    @Test func saveTabsState_PersistsTerminalPopupForLiveOwnerAndSkipsOrphan() throws {
+        let originalServices = Settings.shared.services
+        let originalPolicy = Settings.shared.tabSurvivalPolicy
+        Settings.shared.tabSurvivalPolicy = .always
+        Settings.shared.autoCreateSessionOnEmptyEngineActivation = false
+        let service = Service(name: "Alpha", url: "https://alpha.test", focus_selector: "body")
+        Settings.shared.services = [service]
+        var popupCleanup: (() -> Void)?
+        defer {
+            popupCleanup?()
+            Settings.shared.services = originalServices
+            Settings.shared.tabSurvivalPolicy = originalPolicy
+            Settings.shared.autoCreateSessionOnEmptyEngineActivation = true
+            Settings.shared.persistedTabState = nil
+        }
+        let controller = MainWindowController(services: [service])
+        controller.switchSession(to: 0)
+        let manager = try #require(controller.webViewManager)
+        let service0 = try #require(controller.services.first)
+        let parentWindow = try #require(controller.window)
+        #expect(controller.isLiveSession(for: service0, sessionIndex: 0))
+        let tab = TabIdentifier(serviceID: service0.id, sessionIndex: 0)
+        let popup = manager.makeTerminalPopupWindow(parentWindow: parentWindow, restoredFrame: nil)
+        manager.registerTerminalPopupWindow(
+            popup,
+            owner: tab,
+            terminalView: EngineTerminalView(tabIdentifier: tab),
+            title: "Terminal",
+            startHidden: true
+        )
+        let orphanTab = TabIdentifier(serviceID: service0.id, sessionIndex: 5)
+        let orphanPopup = manager.makeTerminalPopupWindow(parentWindow: parentWindow, restoredFrame: nil)
+        manager.registerTerminalPopupWindow(
+            orphanPopup,
+            owner: orphanTab,
+            terminalView: EngineTerminalView(tabIdentifier: orphanTab),
+            title: "Terminal",
+            startHidden: true
+        )
+        popupCleanup = {
+            orphanPopup.close()
+            popup.close()
+            manager.removeWebView(for: service0, sessionIndex: 0)
+            controller.window?.orderOut(nil)
+        }
+
+        let snapshot = manager.getPopupSnapshotState()
+        #expect(snapshot.count == 1)
+        let entry = try #require(snapshot.first)
+        #expect(entry.owner == tab)
+        #expect(entry.url.isEmpty)
+        #expect(entry.isTerminal == true)
+        #expect(entry.isMinimized == false)
+        #expect(entry.frameWidth == Double(popup.frame.width))
+        #expect(entry.frameHeight == Double(popup.frame.height))
+
+        controller.saveTabsState()
+        let saved = try #require(Settings.shared.persistedTabState)
+        #expect(saved.popups == [entry])
+        #expect(saved.openTabs[service0.id]?[0] != nil)
+        #expect(saved.openTabs[service0.id]?[5] == nil)
+        #expect(!controller.isLiveSession(for: service0, sessionIndex: 5))
+
+        // Minimized state persists the strip flag plus the expanded frame to
+        // restore, never the toolbar-only height.
+        let expandedFrame = popup.frame
+        popup.setCollapsed(true, animated: false)
+        let collapsedSnapshot = try #require(manager.getPopupSnapshotState().first)
+        #expect(collapsedSnapshot.isMinimized == true)
+        #expect(collapsedSnapshot.isTerminal == true)
+        #expect(collapsedSnapshot.frameWidth == Double(expandedFrame.width))
+        #expect(collapsedSnapshot.frameHeight == Double(expandedFrame.height))
+        popup.setCollapsed(false, animated: false)
+    }
+
+    @Test func saveTabsState_DoesNotCreateEmptySessionForOrphanTerminalPopup() throws {
+        let originalServices = Settings.shared.services
+        let originalPolicy = Settings.shared.tabSurvivalPolicy
+        Settings.shared.tabSurvivalPolicy = .always
+        Settings.shared.autoCreateSessionOnEmptyEngineActivation = false
+        let service = Service(name: "Alpha", url: "https://alpha.test", focus_selector: "body")
+        Settings.shared.services = [service]
+        var popupCleanup: (() -> Void)?
+        defer {
+            popupCleanup?()
+            Settings.shared.services = originalServices
+            Settings.shared.tabSurvivalPolicy = originalPolicy
+            Settings.shared.autoCreateSessionOnEmptyEngineActivation = true
+            Settings.shared.persistedTabState = nil
+        }
+        let controller = MainWindowController(services: [service])
+        controller.showEmptyState()
+        #expect(controller.isEmptyStateActive)
+        let manager = try #require(controller.webViewManager)
+        let parentWindow = try #require(controller.window)
+        let orphanTab = TabIdentifier(serviceID: service.id, sessionIndex: 2)
+        let popup = manager.makeTerminalPopupWindow(parentWindow: parentWindow, restoredFrame: nil)
+        manager.registerTerminalPopupWindow(
+            popup,
+            owner: orphanTab,
+            terminalView: EngineTerminalView(tabIdentifier: orphanTab),
+            title: "Terminal",
+            startHidden: true
+        )
+        popupCleanup = {
+            popup.close()
+            controller.window?.orderOut(nil)
+        }
+
+        controller.saveTabsState()
+
+        let saved = try #require(Settings.shared.persistedTabState)
+        #expect(saved.openTabs[service.id]?.isEmpty ?? true)
+        #expect(saved.popups == nil)
+        #expect(controller.liveSessionIndices(for: service).isEmpty)
+        #expect(manager.terminalPopupWindow(for: orphanTab) != nil)
+    }
+
+    @Test func restorePopups_SkipsTerminalEntriesWithoutLiveOwningSession() {
+        let service = Service(name: "Alpha", url: "https://alpha.test", focus_selector: "body")
+        // Skip is decided from this manager's live webviews. A keyable
+        // window or Settings mutation is not part of that contract.
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let manager = WebViewManager(containerView: container)
+        manager.updateServices([service])
+
+        let terminalOwner = TabIdentifier(serviceID: service.id, sessionIndex: 3)
+        let pageOwner = TabIdentifier(serviceID: service.id, sessionIndex: 4)
+        let terminalEntry = PersistedPopupState(
+            serviceID: service.id, sessionIndex: 3,
+            url: "",
+            frameX: 100, frameY: 100, frameWidth: 500, frameHeight: 400,
+            isMinimized: false, isTerminal: true
+        )
+        let pageEntry = PersistedPopupState(
+            serviceID: service.id, sessionIndex: 4,
+            url: "https://example.com",
+            frameX: 100, frameY: 100, frameWidth: 500, frameHeight: 400
+        )
+
+        manager.restorePopups([terminalEntry, pageEntry])
+
+        #expect(manager.terminalPopupWindow(for: terminalOwner) == nil)
+        #expect(manager.popupWindows.isEmpty)
+        #expect(manager.getWebView(for: service, sessionIndex: 3) == nil)
+        #expect(manager.getWebView(for: service, sessionIndex: 4) == nil)
+        #expect(manager.restoredPopupWindow(owner: terminalOwner, occurrence: 0) == nil)
+        #expect(manager.restoredPopupWindow(owner: pageOwner, occurrence: 0) == nil)
+        #expect(manager.getPopupSnapshotState().isEmpty)
     }
 }

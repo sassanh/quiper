@@ -56,10 +56,10 @@ extension MainWindowController {
         webViewManager.loadExplicitUserURL(url, in: webView)
     }
 
-    /// The slots of `service` with a live page.
-    private func occupiedSessionSlots(for service: Service) -> Set<Int> {
-        Set(service.visibleSessionIndices.filter {
-            webViewManager.getWebView(for: service, sessionIndex: $0) != nil
+    /// The visible slots of `service` that currently hold a live page.
+    func occupiedSessionSlots(for service: Service) -> Set<Int> {
+        Set(liveSessionIndices(for: service).filter {
+            service.visibleSessionIndices.contains($0)
         })
     }
 

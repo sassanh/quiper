@@ -1,7 +1,13 @@
 import AppKit
 
 enum MenuFactory {
-    
+    static let terminalMenuItemTag = 9001
+
+    private static let deleteKeyEquivalent: String = {
+        guard let scalar = UnicodeScalar(NSDeleteCharacter) else { return "" }
+        return String(Character(scalar))
+    }()
+
     // MARK: - Menu Creation
     
     static func createEditMenu() -> NSMenu {
@@ -52,6 +58,17 @@ enum MenuFactory {
         let inspectorItem = createMenuItem(title: "Toggle Inspector", iconName: "ladybug", action: #selector(MainWindowController.performMenuToggleInspector(_:)), keyEquivalent: "i")
         inspectorItem.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(inspectorItem)
+
+        let terminalItem = createMenuItem(
+            title: "Terminal",
+            iconName: "terminal",
+            action: #selector(MainWindowController.toggleTerminalFromMenu(_:)),
+            keyEquivalent: deleteKeyEquivalent
+        )
+        terminalItem.keyEquivalentModifierMask = [.command]
+        terminalItem.tag = terminalMenuItemTag
+        menu.addItem(terminalItem)
+        menu.delegate = TerminalMenuDelegate.shared
         
         menu.addItem(.separator())
         
@@ -155,6 +172,36 @@ enum MenuFactory {
             }
         }
         return item
+    }
+}
+
+final class TerminalMenuDelegate: NSObject, NSMenuDelegate {
+    static let shared = TerminalMenuDelegate()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        update(menu)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        update(menu)
+    }
+
+    private func update(_ menu: NSMenu) {
+        guard let item = menu.items.first(where: { $0.tag == MenuFactory.terminalMenuItemTag }) else {
+            return
+        }
+        guard let controller = KeyFocusGate.shared.activeController,
+              let service = controller.currentService() else {
+            item.isHidden = true
+            return
+        }
+        let available = !service.isEncrypted || EncryptedVolumeManager.shared.isUnlocked(for: service.id)
+        item.isHidden = !available
+        item.target = controller
+        let ownsTerminal = controller.currentTabIdentifier().flatMap {
+            controller.webViewManager?.terminalPopupWindow(for: $0)
+        } != nil
+        item.state = ownsTerminal ? .on : .off
     }
 }
 

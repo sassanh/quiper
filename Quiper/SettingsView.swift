@@ -890,6 +890,7 @@ struct ServicesSettingsView: View {
         }
         
         removedServices.forEach { service in
+            EngineTerminalManager.shared.destroySurfaces(for: service.id)
             ActionScriptStorage.deleteScripts(for: service.id)
             CustomCSSStorage.deleteCSS(for: service.id)
             FocusSelectorStorage.deleteSelector(for: service.id)

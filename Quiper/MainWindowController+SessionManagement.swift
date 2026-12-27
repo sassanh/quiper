@@ -128,6 +128,14 @@ extension MainWindowController {
         let removedIDs = existingIDs.subtracting(incomingIDs)
         for id in removedIDs {
             activeIndicesByID.removeValue(forKey: id)
+            EngineTerminalManager.shared.destroySurfaces(for: id)
+        }
+        for service in newServices {
+            guard let previous = services.first(where: { $0.id == service.id }) else { continue }
+            if previous.isEncrypted != service.isEncrypted
+                || previous.engineType != service.engineType {
+                EngineTerminalManager.shared.destroySurfaces(for: service.id)
+            }
         }
 
         for service in newServices {
@@ -253,6 +261,25 @@ extension MainWindowController {
         return TabIdentifier(serviceID: service.id, sessionIndex: activeIndex)
     }
 
+    /// Single definition of a live session: a live web page. Every
+    /// enumeration, close, lock, selector, and focus path asks here so a
+    /// terminal popup can never make an empty session live.
+    func isLiveSession(for service: Service, sessionIndex: Int) -> Bool {
+        guard (0..<10).contains(sessionIndex) else { return false }
+        return webViewManager?.getWebView(for: service, sessionIndex: sessionIndex) != nil
+    }
+
+    func isLiveSession(for tab: TabIdentifier) -> Bool {
+        guard let service = services.first(where: { $0.id == tab.serviceID }) else {
+            return false
+        }
+        return isLiveSession(for: service, sessionIndex: tab.sessionIndex)
+    }
+
+    func liveSessionIndices(for service: Service) -> [Int] {
+        (0..<10).filter { isLiveSession(for: service, sessionIndex: $0) }
+    }
+
     func updateActiveWebview(focusWebView: Bool = true, forceCreate: Bool = false) {
         guard let service = currentService(), webViewManager != nil else { return }
         var activeIndex = activeIndicesByID[service.id] ?? 0
@@ -279,6 +306,7 @@ extension MainWindowController {
         }
 
         if let oldTab = lastActiveTab,
+           oldTab != currentTab,
            let oldService = services.first(where: { $0.id == oldTab.serviceID }),
            let oldWV = webViewManager.getWebView(for: oldService, sessionIndex: oldTab.sessionIndex) {
             oldWV.takeSnapshot(with: nil) { [weak self] image, error in
@@ -290,10 +318,7 @@ extension MainWindowController {
             }
         }
         
-        tabHistory = tabHistory.filter { tab in
-            guard let svc = services.first(where: { $0.id == tab.serviceID }) else { return false }
-            return webViewManager.getWebView(for: svc, sessionIndex: tab.sessionIndex) != nil
-        }
+        tabHistory = tabHistory.filter { isLiveSession(for: $0) }
         
         if lastActiveTab != currentTab {
             if !isCyclingHistory {
@@ -310,7 +335,7 @@ extension MainWindowController {
             lastActiveTab = currentTab
         }
         
-        let hasAnySession = (0..<10).contains { webViewManager.getWebView(for: service, sessionIndex: $0) != nil }
+        let hasAnySession = !liveSessionIndices(for: service).isEmpty
         if !hasAnySession && !Settings.shared.autoCreateSessionOnEmptyEngineActivation && !forceCreate {
             webViewManager.hideAll()
             webViewManager.hideAllSessionPopups()
@@ -319,24 +344,27 @@ extension MainWindowController {
         }
         
         hideEmptyState()
+
         webViewManager.hideAll()
         
         let activeWebview = getOrCreateWebview(for: service, sessionIndex: activeIndex)
         findBarViewController = findBarController(for: activeWebview)
 
         webViewManager.showSession(activeWebview)
-        let restoredFindBarFocus = findBarViewController.tabDidShow()
+        let restoredFindBarFocus = findBarViewController?.tabDidShow() ?? false
         
         if let zoom = Settings.shared.serviceZoomLevels[service.id] {
             webViewManager.applyZoom(zoom, for: service.id)
         }
         
         updateTitleLabel(from: activeWebview)
-        updateTitleLabel(from: activeWebview)
         
         observeNavigationState(of: activeWebview)
         
-        if focusWebView, !restoredFindBarFocus, !GhostOnboardingManager.shared.isActive {
+        if focusWebView,
+           !restoredFindBarFocus,
+           findBarViewController?.hasInputFocus != true,
+           !GhostOnboardingManager.shared.isActive {
             window?.makeFirstResponder(activeWebview)
             focusInputInActiveWebview()
         }
@@ -375,7 +403,7 @@ extension MainWindowController {
         let currentServiceIndex = services.firstIndex(where: { $0.id == service.id }) ?? 0
         let closedTab = TabIdentifier(serviceID: service.id, sessionIndex: currentSession)
 
-        guard webViewManager.webView(for: closedTab) != nil else {
+        guard isLiveSession(for: closedTab) else {
             reselectAfterClosing(service: service, closedSession: currentSession, closedServiceIndex: currentServiceIndex)
             return
         }
@@ -391,11 +419,12 @@ extension MainWindowController {
     /// closes the active tab.
     func reselectAfterClosing(service: Service, closedSession: Int, closedServiceIndex: Int) {
         func nearestInstantiatedSession(in svc: Service, excluding: Int? = nil) -> Int? {
-            let sessions = (0..<10).filter { $0 != excluding && webViewManager.getWebView(for: svc, sessionIndex: $0) != nil }
-            return sessions.first
+            (0..<10).first {
+                $0 != excluding && self.isLiveSession(for: svc, sessionIndex: $0)
+            }
         }
 
-        let remainingSessionsCount = (0..<10).filter { webViewManager.getWebView(for: service, sessionIndex: $0) != nil }.count
+        let remainingSessionsCount = liveSessionIndices(for: service).count
         if remainingSessionsCount == 0 {
             activeIndicesByID[service.id] = 0
         }
@@ -403,12 +432,12 @@ extension MainWindowController {
         let leftSessions  = stride(from: closedSession - 1, through: 0, by: -1)
         let rightSessions = stride(from: closedSession + 1, to: 10, by: 1)
 
-        for idx in leftSessions where webViewManager.getWebView(for: service, sessionIndex: idx) != nil {
+        for idx in leftSessions where isLiveSession(for: service, sessionIndex: idx) {
             switchSession(to: idx)
             refreshInstantiationState()
             return
         }
-        for idx in rightSessions where webViewManager.getWebView(for: service, sessionIndex: idx) != nil {
+        for idx in rightSessions where isLiveSession(for: service, sessionIndex: idx) {
             switchSession(to: idx)
             refreshInstantiationState()
             return
@@ -421,7 +450,7 @@ extension MainWindowController {
             for svc in (leftServices + rightServices) {
                 let activeSession = activeIndicesByID[svc.id] ?? 0
                 let targetSession: Int?
-                if webViewManager.getWebView(for: svc, sessionIndex: activeSession) != nil {
+                if isLiveSession(for: svc, sessionIndex: activeSession) {
                     targetSession = activeSession
                 } else {
                     targetSession = nearestInstantiatedSession(in: svc)
@@ -449,15 +478,14 @@ extension MainWindowController {
         guard let service = currentService() else { return }
 
         let closedTab = TabIdentifier(serviceID: service.id, sessionIndex: sessionIndex)
-        guard webViewManager.webView(for: closedTab) != nil else { return }
+        guard isLiveSession(for: closedTab) else { return }
 
         let currentSession = activeIndicesByID[service.id] ?? 0
         let currentServiceIndex = services.firstIndex(where: { $0.id == service.id }) ?? 0
         Task {
             guard await self.requestCloseTabs([closedTab], reason: .closeCurrentSession) else { return }
 
-            let remainingSessionsCount = (0..<10).filter { self.webViewManager.getWebView(for: service, sessionIndex: $0) != nil }.count
-            if remainingSessionsCount == 0 {
+            if self.liveSessionIndices(for: service).isEmpty {
                 self.activeIndicesByID[service.id] = 0
             }
 
@@ -473,7 +501,7 @@ extension MainWindowController {
         guard services.indices.contains(serviceIndex) else { return }
         let service = services[serviceIndex]
 
-        let instantiatedSessions = (0..<10).filter { webViewManager.getWebView(for: service, sessionIndex: $0) != nil }
+        let instantiatedSessions = liveSessionIndices(for: service)
 
         guard !instantiatedSessions.isEmpty else { return }
 
@@ -533,8 +561,7 @@ extension MainWindowController {
         guard services.indices.contains(serviceIndex) else { return }
         let service = services[serviceIndex]
 
-        let tabs = (0..<10)
-            .filter { webViewManager.getWebView(for: service, sessionIndex: $0) != nil }
+        let tabs = liveSessionIndices(for: service)
             .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
         commitClosingTabs(tabs)
         activeIndicesByID[service.id] = 0
@@ -552,12 +579,12 @@ extension MainWindowController {
         
         for svc in (leftServices + rightServices) {
             let activeSession = activeIndicesByID[svc.id] ?? 0
-            if webViewManager.getWebView(for: svc, sessionIndex: activeSession) != nil {
+            if isLiveSession(for: svc, sessionIndex: activeSession) {
                 let svcIndex = services.firstIndex(where: { $0.id == svc.id })!
                 selectService(at: svcIndex)
                 return
             }
-            if let anySession = (0..<10).first(where: { webViewManager.getWebView(for: svc, sessionIndex: $0) != nil }) {
+            if let anySession = liveSessionIndices(for: svc).first {
                 let svcIndex = services.firstIndex(where: { $0.id == svc.id })!
                 activeIndicesByID[svc.id] = anySession
                 selectService(at: svcIndex)
@@ -597,7 +624,7 @@ extension MainWindowController {
         
         if let contentView = window?.contentView {
             updateWindowMarginAndLayout()
-            contentView.addSubview(emptyStateView, positioned: .above, relativeTo: nil)
+            contentView.addSubview(emptyStateView, positioned: .below, relativeTo: dragArea)
         }
         
         updateEmptyStateShortcuts(force: true)
@@ -611,10 +638,12 @@ extension MainWindowController {
         var openSessions: [UUID: [Int: String]] = [:]
         for service in services {
             var activeSessions: [Int: String] = [:]
-            for idx in 0..<10 {
-                if webViewManager != nil, let webView = webViewManager.getWebView(for: service, sessionIndex: idx) {
+            for idx in liveSessionIndices(for: service) {
+                if let webView = webViewManager?.getWebView(for: service, sessionIndex: idx) {
                     let title = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines)
                     activeSessions[idx] = (title == nil || title!.isEmpty) ? "Session \(idx + 1)" : title!
+                } else {
+                    activeSessions[idx] = "Session \(idx + 1)"
                 }
             }
             openSessions[service.id] = activeSessions
@@ -648,13 +677,14 @@ extension MainWindowController {
     /// Single-tab teardown without persisting. Bulk closes batch through
     /// `commitClosingTabs`, which persists once at the end.
     func removeTabWithoutSaving(for serviceID: UUID, sessionIndex: Int) {
+        let tab = TabIdentifier(serviceID: serviceID, sessionIndex: sessionIndex)
         if let service = services.first(where: { $0.id == serviceID }) {
             webViewManager.removeWebView(for: service, sessionIndex: sessionIndex)
             updateSessionTooltip(for: service, sessionIndex: sessionIndex)
         } else {
             webViewManager.removeWebView(for: serviceID, sessionIndex: sessionIndex)
         }
-        sessionTitleObservations[TabIdentifier(serviceID: serviceID, sessionIndex: sessionIndex)] = nil
+        sessionTitleObservations[tab] = nil
     }
 
     func hideEmptyState() {
@@ -665,7 +695,7 @@ extension MainWindowController {
         selectService(at: index, focusWebView: false)
     }
 
-    private func findBarController(for webView: WKWebView) -> FindBarViewController {
+    func findBarController(for webView: WKWebView) -> FindBarViewController {
         findBarViewControllers = findBarViewControllers.filter { $0.value.webView != nil }
         let key = ObjectIdentifier(webView)
         if let controller = findBarViewControllers[key], controller.webView === webView {

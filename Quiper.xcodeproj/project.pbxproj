@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A10000022EDB10000024996F /* GhosttyKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000012EDB10000024996F /* GhosttyKit.xcframework */; };
 		9E5B100D2EDB00000024996F /* QuiperEngineShell in Embed Engine Shell */ = {isa = PBXBuildFile; fileRef = 9E5B10012EDB00000024996F /* QuiperEngineShell */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		915537A02EDAEB700024996F /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = 9155379F2EDAEB700024996F /* MarkdownUI */; };
 		915539032EDAE8C30024996F /* Quiper/QuiperIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 915539022EDAE8C30024996F /* Quiper/QuiperIcon.icns */; };
@@ -72,6 +73,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A10000012EDB10000024996F /* GhosttyKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/GhosttyKit.xcframework; sourceTree = "<group>"; };
 		9155369A2EDAE8C30024996F /* Quiper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Quiper.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		915536A92EDAE8C50024996F /* QuiperTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuiperTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		915536B32EDAE8C50024996F /* QuiperUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuiperUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -204,6 +206,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000022EDB10000024996F /* GhosttyKit.xcframework in Frameworks */,
 				915537A02EDAEB700024996F /* MarkdownUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -305,6 +308,7 @@
 		9155379E2EDAEB700024996F /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				A10000012EDB10000024996F /* GhosttyKit.xcframework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -316,6 +320,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 915536BD2EDAE8C50024996F /* Build configuration list for PBXNativeTarget "Quiper" */;
 			buildPhases = (
+				A10000032EDB10000024996F /* Ensure GhosttyKit */,
 				915536962EDAE8C30024996F /* Sources */,
 				915536972EDAE8C30024996F /* Frameworks */,
 				915536982EDAE8C30024996F /* Resources */,
@@ -624,6 +629,22 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		A10000032EDB10000024996F /* Ensure GhosttyKit */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Ensure GhosttyKit";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nif [ ! -d \"$SRCROOT/Vendor/GhosttyKit.xcframework\" ]; then\n\techo \"GhosttyKit.xcframework missing; running scripts/build-libghostty.sh\"\n\t\"$SRCROOT/scripts/build-libghostty.sh\"\nfi\n";
+			showEnvVarsInLog = 0;
+		};
 		9155390F2EDAE8C30024996F /* Embed Login Item */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;

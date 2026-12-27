@@ -60,7 +60,8 @@ extension MainWindowController {
                     self.hideModifierHUD()
                     return nil // Swallow escape so it doesn't hide the main window
                 }
-                if let webView = self.currentWebView(), webView.isLoading {
+                if self.focusedTerminalView == nil,
+                   let webView = self.currentWebView(), webView.isLoading {
                     self.webViewManager.stopLoading(webView)
                     return nil // Swallow escape so it stops loading
                 }
@@ -354,13 +355,9 @@ extension MainWindowController {
     /// whether or not they were visited. The single gate for the sessions
     /// ring so a held modifier never hides a reachable tab.
     func sessionIndicesForHUD(service: Service) -> [Int] {
-        var indices = Set<Int>()
-        if webViewManager != nil {
-            for index in service.visibleSessionIndices
-                where webViewManager.getWebView(for: service, sessionIndex: index) != nil {
-                indices.insert(index)
-            }
-        }
+        var indices = Set(liveSessionIndices(for: service).filter {
+            service.visibleSessionIndices.contains($0)
+        })
         if service.isPinnedTabs {
             indices.formUnion(service.visibleSessionIndices)
         } else if let saved = Settings.shared.persistedTabState?.openTabs[service.id] {
@@ -433,8 +430,10 @@ extension MainWindowController {
                         return "Empty Session"
                     }
                     let page = self.webViewManager.getWebView(for: service, sessionIndex: tab.sessionIndex)?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard let page, !page.isEmpty else { return service.name }
-                    return "\(service.name) — \(page)"
+                    if let page, !page.isEmpty {
+                        return "\(service.name) — \(page)"
+                    }
+                    return service.name
                 },
                 icon: { [weak self] tab in
                     guard let self,
@@ -802,6 +801,12 @@ extension MainWindowController {
                 case UInt16(kVK_ANSI_Y):
                     togglePromptHistoryHUD()
                     return true
+                case UInt16(kVK_Delete):
+                    guard !isShift, !isOption, !isControl else {
+                        break
+                    }
+                    toggleTerminalFromMenu(nil)
+                    return true
                 case UInt16(kVK_ANSI_Comma):
                     guard isShift else {
                         break
@@ -878,6 +883,9 @@ extension MainWindowController {
             $0.shortcut == config
                 && resolution.isActive(.action($0.id), configuration: config)
         }) {
+            // Custom actions run page scripts; in front of a terminal they
+            // must not touch the page underneath.
+            guard focusedTerminalView == nil else { return true }
             performCustomAction(action)
             return true
         }
@@ -933,6 +941,21 @@ extension MainWindowController {
             return false
         }
 
+        if let terminal = focusedTerminalView,
+           let action = TerminalShortcutPolicy.action(keyCode: keyCode, modifiers: modifiers) {
+            switch action {
+            case .suppress:
+                break
+            case .increaseFontSize:
+                terminal.increaseFontSize()
+            case .decreaseFontSize:
+                terminal.decreaseFontSize()
+            case .resetFontSize:
+                terminal.resetFontSize()
+            }
+            return true
+        }
+
         if isControl || isOption {
             if keyCode == UInt16(kVK_ANSI_I) {
                 toggleInspector()
@@ -953,6 +976,10 @@ extension MainWindowController {
             return true
         case UInt16(kVK_ANSI_Y):
             togglePromptHistoryHUD()
+            return true
+        case UInt16(kVK_Delete):
+            guard !isShift, !isOption, !isControl else { return false }
+            toggleTerminalFromMenu(nil)
             return true
         case UInt16(kVK_ANSI_L):
             guard isShift else {
@@ -1010,24 +1037,24 @@ extension MainWindowController {
             guard !isInspectorFocused() else {
                 return false
             }
-            zoom(by: Zoom.step)
+            performMenuZoomIn(nil)
             return true
         case UInt16(kVK_ANSI_Minus):
             guard !isInspectorFocused() else {
                 return false
             }
-            zoom(by: -Zoom.step)
+            performMenuZoomOut(nil)
             return true
         default:
             break
         }
 
         if keyCode == UInt16(kVK_ANSI_KeypadPlus) {
-            zoom(by: Zoom.step)
+            performMenuZoomIn(nil)
             return true
         }
         if keyCode == UInt16(kVK_ANSI_KeypadMinus) {
-            zoom(by: -Zoom.step)
+            performMenuZoomOut(nil)
             return true
         }
         if (keyCode == UInt16(kVK_Delete) || keyCode == UInt16(kVK_ForwardDelete)) && isShift {

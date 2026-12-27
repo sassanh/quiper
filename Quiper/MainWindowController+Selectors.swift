@@ -432,12 +432,15 @@ extension MainWindowController {
         guard service.id == currentServiceID else { return }
 
         let webView = webViewManager.getWebView(for: service, sessionIndex: sessionIndex)
-        let toolTip = webView.map {
-            Self.sessionTooltipTitle(
-                pageTitle: preferredTitle ?? $0.title,
+        let toolTip: String?
+        if let webView {
+            toolTip = Self.sessionTooltipTitle(
+                pageTitle: preferredTitle ?? webView.title,
                 fallbackTitle: webViewManager.sessionTitle(for: service, sessionIndex: sessionIndex),
                 sessionIndex: sessionIndex
             )
+        } else {
+            toolTip = nil
         }
         let segment = segmentIndex(forSession: sessionIndex)
         guard segment >= 0 else { return }
@@ -445,12 +448,12 @@ extension MainWindowController {
         sessionSelector?.setToolTip(toolTip, forSegment: segment)
         collapsibleSessionSelector?.setToolTip(toolTip, forSegment: segment)
 
-        if let toolTip, let selector = sessionSelector {
+        if let webView, let toolTip, let selector = sessionSelector {
             QuickTooltip.shared.updateIfVisible(
                 with: toolTip,
                 for: selector,
                 segment: segment,
-                isLoading: isLoading ?? webView?.isLoading ?? false
+                isLoading: isLoading ?? webView.isLoading
             )
         }
     }

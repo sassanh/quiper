@@ -392,7 +392,12 @@ final class ModifierHUDView: NSView {
                 button: btn
             ))
             
-            if let openSessions = wc.webViewManager?.getOpenSessions(for: service) {
+            if wc.webViewManager != nil {
+                let openSessions: [(sessionIndex: Int, title: String)] = wc.liveSessionIndices(for: service).map { sessionIndex in
+                    let title = wc.webViewManager.sessionTitle(for: service, sessionIndex: sessionIndex)
+                        ?? SessionSlots.tooltipTitle(for: sessionIndex)
+                    return (sessionIndex: sessionIndex, title: title)
+                }
                 for session in openSessions {
                     let isTabSelected = (service.id == currentSvc?.id && session.sessionIndex == activeSession)
                     

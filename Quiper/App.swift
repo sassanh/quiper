@@ -918,6 +918,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
+        EncryptedVolumeManager.shared.addTeardownCallback { serviceID in
+            EngineTerminalManager.shared.destroySurfaces(for: serviceID)
+        }
+
         // Clean up any stale mounts from previous crashed sessions
         unmountAllEncryptedVolumes()
 
@@ -1276,6 +1280,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        // Tear down terminal surfaces while the main run loop is still
+        // owned here: this kills each PTY child before the volume under it
+        // is unmounted and before termination's nested reply loop begins.
+        EngineTerminalManager.shared.destroyAllSurfaces()
+
         // 1. Immediately lock all encrypted engines in state
         for service in Settings.shared.services {
             if service.isEncrypted {
@@ -1329,6 +1338,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         terminateLinkHelper()
+        EngineTerminalManager.shared.destroyAllSurfaces()
         // Fallback synchronous unmount to be completely safe
         unmountAllEncryptedVolumes()
     }

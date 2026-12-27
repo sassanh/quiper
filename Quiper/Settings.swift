@@ -927,20 +927,22 @@ class Settings: ObservableObject {
                 services[index].isEncrypted = true
                 // Preserve lock preferences from the original engine; default to true if unknown.
                 try await EngineMetadataMigrationManager.shared.migrateMetadata(for: serviceID, context: LAContext())
-                // Move any imported tab state for this engine into the encrypted bundle.
-                // Pinned-tab URLs live in the engine definition, so imported
-                // addresses are dropped rather than moved.
-                if tabSurvivalPolicy != .never, var state = persistedTabState, state.openTabs[serviceID] != nil,
-                   !services[index].isPinnedTabs {
+                // Move any imported tab state for this engine into the
+                // encrypted bundle, including metadata and pinned-engine
+                // state with no webview URLs.
+                if tabSurvivalPolicy != .never, var state = persistedTabState {
+                    let isPinned = services[index].isPinnedTabs
                     let activeIndex = state.activeIndicesByID[serviceID] ?? 0
+                    let sessions = isPinned ? [:] : (state.openTabs[serviceID] ?? [:])
+                    let servicePopups = state.popups?.filter { $0.serviceID == serviceID }
                     let secureState = SecureTabState(
                         activeIndex: activeIndex,
-                        openTabs: state.openTabs[serviceID] ?? [:],
+                        openTabs: sessions,
                         tabTitles: state.tabTitles[serviceID],
                         tabInputs: state.tabInputs[serviceID],
                         tabPromptHistories: state.tabPromptHistories[serviceID],
                         tabPromptHistoryEnabledOverrides: state.tabPromptHistoryEnabledOverrides[serviceID],
-                        popups: state.popups?.filter { $0.serviceID == serviceID }
+                        popups: (servicePopups?.isEmpty ?? true) ? nil : servicePopups
                     )
                     let url = EncryptedVolumeManager.shared.tabStateURL(for: serviceID)
                     if let data = try? JSONEncoder().encode(secureState) {
@@ -954,8 +956,13 @@ class Settings: ObservableObject {
                     state.activeIndicesByID.removeValue(forKey: serviceID)
                     state.tabHistory = state.tabHistory?.filter { $0.serviceID != serviceID }
                     state.popups?.removeAll { $0.serviceID == serviceID }
+                    if state.popups?.isEmpty == true {
+                        state.popups = nil
+                    }
                     if state.activeServiceID == serviceID {
-                        state.activeServiceID = services.first?.id
+                        state.activeServiceID = services.first(where: {
+                            !$0.isEncrypted && $0.id != serviceID
+                        })?.id
                     }
                     persistedTabState = state
                 }

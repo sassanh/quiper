@@ -181,6 +181,296 @@ final class MainWindowControllerShortcutTests: XCTestCase {
         XCTAssertTrue(wrapper.hitTest(backgroundPoint) === findBar.view)
     }
 
+    func testTerminalPopupRegistersForOwningSessionWithTerminalChrome() throws {
+        let controller = makeController()
+        controller.switchSession(to: 0)
+        let service = controller.services[0]
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let sessionWebView = try XCTUnwrap(manager.getWebView(for: service, sessionIndex: 0))
+        let fixture = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 0,
+            title: "Alpha Terminal"
+        )
+        let popup = fixture.popup
+        let view = fixture.view
+        let tab = fixture.tab
+
+        XCTAssertTrue(manager.terminalPopupWindow(for: tab) === popup)
+        XCTAssertTrue(manager.terminalView(for: popup) === view)
+        XCTAssertNil(manager.popupWebView(for: popup))
+        XCTAssertTrue(manager.isPopupWindow(popup))
+        XCTAssertEqual(manager.ownerTab(forPopupWindow: popup), tab)
+        XCTAssertTrue(popup.hostedTerminalView === view)
+        XCTAssertNil(popup.hostedWebView)
+
+        XCTAssertTrue(popup.toolbarView.isTerminal)
+        XCTAssertEqual(popup.toolbarView.titleLabel.stringValue, "Alpha Terminal")
+        XCTAssertTrue(popup.toolbarView.navigationButtonGroup.isHidden)
+        XCTAssertTrue(popup.toolbarView.refreshStopButton.isHidden)
+        XCTAssertTrue(popup.toolbarView.loadingBorderView.isHidden)
+        XCTAssertTrue(view.superview === popup.contentView)
+        XCTAssertEqual(view.frame, popup.webContentFrame)
+        XCTAssertEqual(view.autoresizingMask, [.width, .height])
+
+        let snapshot = manager.getPopupSnapshotState()
+        XCTAssertEqual(snapshot.count, 1)
+        let saved = try XCTUnwrap(snapshot.first)
+        XCTAssertEqual(saved.owner, tab)
+        XCTAssertEqual(saved.url, "")
+        XCTAssertEqual(saved.isTerminal, true)
+        XCTAssertFalse(popup.isCollapsed)
+
+        popup.close()
+
+        XCTAssertNil(manager.terminalPopupWindow(for: tab))
+        XCTAssertNil(manager.terminalView(for: popup))
+        XCTAssertNil(manager.ownerTab(forPopupWindow: popup))
+        XCTAssertFalse(manager.isPopupWindow(popup))
+        XCTAssertTrue(manager.getWebView(for: service, sessionIndex: 0) === sessionWebView)
+        XCTAssertTrue(manager.getPopupSnapshotState().isEmpty)
+    }
+
+    func testCommandBackspaceClosesOnlyOwningSessionsTerminalPopup() throws {
+        let controller = makeController()
+        controller.switchSession(to: 0)
+        controller.switchSession(to: 1)
+        controller.switchSession(to: 0)
+        let service = controller.services[0]
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let first = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 0
+        )
+        let second = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 1
+        )
+        defer { second.popup.close() }
+
+        let handled = controller.handleCommandShortcut(
+            event: commandKeyEvent(keyCode: UInt16(kVK_Delete), character: "")
+        )
+
+        XCTAssertTrue(handled)
+        XCTAssertNil(manager.terminalPopupWindow(for: first.tab))
+        XCTAssertTrue(manager.terminalPopupWindow(for: second.tab) === second.popup)
+        XCTAssertNotNil(manager.getWebView(for: service, sessionIndex: 0))
+        XCTAssertNotNil(manager.getWebView(for: service, sessionIndex: 1))
+        XCTAssertEqual(controller.liveSessionIndices(for: service), [0, 1])
+        let snapshot = manager.getPopupSnapshotState()
+        XCTAssertEqual(snapshot.map(\.owner), [second.tab])
+        XCTAssertEqual(snapshot.first?.isTerminal, true)
+    }
+
+    func testCommandBackspaceInEmptyStateCreatesNoTerminalOrSession() throws {
+        Settings.shared.autoCreateSessionOnEmptyEngineActivation = false
+        defer { Settings.shared.autoCreateSessionOnEmptyEngineActivation = true }
+        let service = Service(name: "Alpha", url: "https://alpha.test", focus_selector: "body")
+        let controller = MainWindowController(services: [service])
+        controller.showEmptyState()
+        XCTAssertTrue(controller.isEmptyStateActive)
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let tab = TabIdentifier(serviceID: service.id, sessionIndex: 0)
+
+        let handled = controller.handleCommandShortcut(
+            event: commandKeyEvent(keyCode: UInt16(kVK_Delete), character: "")
+        )
+
+        XCTAssertTrue(handled)
+        XCTAssertNil(manager.terminalPopupWindow(for: tab))
+        XCTAssertTrue(manager.popupWindows.isEmpty)
+        XCTAssertTrue(controller.liveSessionIndices(for: service).isEmpty)
+        XCTAssertNil(manager.getWebView(for: service, sessionIndex: 0))
+        XCTAssertTrue(manager.getPopupSnapshotState().isEmpty)
+    }
+
+    func testTerminalFindBarIsHostedInsidePopupAndOnlyInterceptsVisibleBar() throws {
+        let controller = makeController()
+        controller.switchSession(to: 0)
+        let service = controller.services[0]
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let fixture = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 0
+        )
+        let popup = fixture.popup
+        let terminalView = fixture.view
+        let tab = fixture.tab
+        let bar = try XCTUnwrap(manager.findBarController(forPopupWindow: popup))
+
+        XCTAssertTrue(manager.findBarController(forPopupWindow: popup) === bar)
+        XCTAssertTrue(bar.isTerminalHosted)
+        XCTAssertEqual(bar.terminalTab, tab)
+        XCTAssertNil(bar.webView)
+        XCTAssertTrue(bar.view.superview === popup.contentView)
+        XCTAssertTrue(bar.view.superview === terminalView.superview)
+        XCTAssertFalse(bar.view.isDescendant(of: terminalView))
+
+        let contentFrame = popup.webContentFrame
+        XCTAssertEqual(bar.view.frame.width, 424, accuracy: 0.5)
+        XCTAssertEqual(bar.view.frame.height, 46, accuracy: 0.5)
+        XCTAssertEqual(bar.view.frame.maxX, contentFrame.width - 12, accuracy: 0.5)
+        XCTAssertEqual(bar.view.frame.maxY, contentFrame.height - 12, accuracy: 0.5)
+
+        let barView = bar.view
+        let control = try XCTUnwrap(barView.subviews.compactMap { $0 as? NSControl }.first)
+        XCTAssertTrue(barView.isHidden)
+        XCTAssertFalse(bar.isVisible)
+        XCTAssertNil(barView.hitTest(NSPoint(x: 0, y: 0)))
+        let controlPoint = control.convert(
+            NSPoint(x: control.bounds.midX, y: control.bounds.midY),
+            to: barView.superview
+        )
+        XCTAssertNil(barView.hitTest(controlPoint))
+
+        bar.show()
+        defer { bar.hide() }
+
+        XCTAssertFalse(barView.isHidden)
+        XCTAssertTrue(bar.isVisible)
+        let controlHit = try XCTUnwrap(barView.hitTest(controlPoint))
+        XCTAssertTrue(controlHit === control || controlHit.isDescendant(of: control))
+        let backgroundPoint = barView.convert(
+            NSPoint(x: 4, y: 4),
+            to: barView.superview
+        )
+        let backgroundHit = try XCTUnwrap(barView.hitTest(backgroundPoint))
+        XCTAssertTrue(backgroundHit === barView)
+
+        manager.terminalSearchStateDidChange(for: tab)
+        XCTAssertTrue(bar.isVisible)
+
+        bar.hide()
+        XCTAssertTrue(barView.isHidden)
+        XCTAssertFalse(bar.isVisible)
+        XCTAssertNil(barView.hitTest(controlPoint))
+
+        popup.close()
+        XCTAssertNil(manager.findBarController(forPopupWindow: popup))
+    }
+
+    func testClosingOwningSessionClosesItsTerminalPopup() throws {
+        let controller = makeController()
+        controller.switchSession(to: 0)
+        let service = controller.services[0]
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let fixture = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 0
+        )
+        let popup = fixture.popup
+        let tab = fixture.tab
+
+        controller.removeTabWithoutSaving(for: service.id, sessionIndex: 0)
+
+        XCTAssertNil(manager.terminalPopupWindow(for: tab))
+        XCTAssertFalse(manager.isPopupWindow(popup))
+        XCTAssertNil(manager.getWebView(for: service, sessionIndex: 0))
+        XCTAssertFalse(controller.isLiveSession(for: service, sessionIndex: 0))
+    }
+
+    func testSessionPopupVisibilityIncludesTerminalWindows() throws {
+        let controller = makeController()
+        controller.switchSession(to: 0)
+        controller.switchSession(to: 1)
+        controller.switchSession(to: 0)
+        let service = controller.services[0]
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let window = try XCTUnwrap(controller.window)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let first = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 0
+        )
+        let second = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 1
+        )
+        defer {
+            first.popup.close()
+            second.popup.close()
+        }
+
+        manager.syncPopupVisibility(forActiveTab: first.tab)
+        XCTAssertTrue(first.popup.isVisible)
+        XCTAssertFalse(second.popup.isVisible)
+        XCTAssertEqual(manager.focusablePopups(for: first.tab).first, first.popup)
+        XCTAssertEqual(manager.frontmostPopup(for: first.tab) as? PopupWindow, first.popup)
+
+        manager.syncPopupVisibility(forActiveTab: second.tab)
+        XCTAssertFalse(first.popup.isVisible)
+        XCTAssertTrue(second.popup.isVisible)
+        XCTAssertEqual(manager.focusablePopups(for: first.tab), [])
+        XCTAssertNil(manager.frontmostPopup(for: first.tab))
+    }
+
+    func testReloadServicesWithEngineTypeChangeClosesOnlyChangedEnginesTerminalPopups() throws {
+        let controller = makeController()
+        controller.switchSession(to: 0)
+        let changedService = controller.services[0]
+        let unchangedService = controller.services[1]
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let changed = try makeTerminalPopup(
+            in: controller,
+            service: changedService,
+            sessionIndex: 0
+        )
+        let unchanged = try makeTerminalPopup(
+            in: controller,
+            service: unchangedService,
+            sessionIndex: 0
+        )
+        defer { unchanged.popup.close() }
+
+        var reloaded = controller.services
+        reloaded[0].convertToPinnedTabs()
+        controller.reloadServices(reloaded)
+
+        XCTAssertNil(manager.terminalPopupWindow(for: changed.tab))
+        XCTAssertFalse(manager.isPopupWindow(changed.popup))
+        XCTAssertTrue(manager.terminalPopupWindow(for: unchanged.tab) === unchanged.popup)
+    }
+
+    func testTerminalPopupNeverMakesWebviewlessSessionLiveOrOccupied() throws {
+        Settings.shared.autoCreateSessionOnEmptyEngineActivation = false
+        defer { Settings.shared.autoCreateSessionOnEmptyEngineActivation = true }
+        let service = Service(name: "Alpha", url: "https://alpha.test", focus_selector: "body")
+        let controller = MainWindowController(services: [service])
+        controller.showEmptyState()
+        XCTAssertTrue(controller.isEmptyStateActive)
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let fixture = try makeTerminalPopup(
+            in: controller,
+            service: service,
+            sessionIndex: 4
+        )
+        defer { fixture.popup.close() }
+
+        XCTAssertFalse(controller.isLiveSession(for: service, sessionIndex: 4))
+        XCTAssertTrue(controller.liveSessionIndices(for: service).isEmpty)
+        XCTAssertTrue(controller.sessionIndicesForHUD(service: service).isEmpty)
+        XCTAssertTrue(controller.occupiedSessionSlots(for: service).isEmpty)
+        let collapsibleSessionSelector = try XCTUnwrap(controller.collapsibleSessionSelector)
+        let collapsibleServiceSelector = try XCTUnwrap(controller.collapsibleServiceSelector)
+        let sessionSelector = try XCTUnwrap(controller.sessionSelector)
+        let serviceSelector = try XCTUnwrap(controller.serviceSelector)
+        XCTAssertFalse(controller.selector(collapsibleSessionSelector, isInstantiated: 4))
+        XCTAssertFalse(controller.selector(collapsibleServiceSelector, isInstantiated: 0))
+        XCTAssertFalse(controller.segmentedControl(sessionSelector, isInstantiated: 4))
+        XCTAssertFalse(controller.segmentedControl(serviceSelector, isInstantiated: 0))
+        XCTAssertTrue(manager.getPopupSnapshotState().isEmpty)
+        XCTAssertTrue(manager.terminalPopupWindow(for: fixture.tab) === fixture.popup)
+    }
+
     func testDigitShortcutSelectsService() {
         let controller = makeController()
 
@@ -227,6 +517,28 @@ final class MainWindowControllerShortcutTests: XCTestCase {
         return controller
     }
 
+    private func makeTerminalPopup(
+        in controller: MainWindowController,
+        service: Service,
+        sessionIndex: Int,
+        title: String = "Terminal",
+        startHidden: Bool = true
+    ) throws -> (popup: PopupWindow, view: EngineTerminalView, tab: TabIdentifier) {
+        let manager = try XCTUnwrap(controller.webViewManager)
+        let parentWindow = try XCTUnwrap(controller.window)
+        let tab = TabIdentifier(serviceID: service.id, sessionIndex: sessionIndex)
+        let view = EngineTerminalView(tabIdentifier: tab)
+        let popup = manager.makeTerminalPopupWindow(parentWindow: parentWindow, restoredFrame: nil)
+        manager.registerTerminalPopupWindow(
+            popup,
+            owner: tab,
+            terminalView: view,
+            title: title,
+            startHidden: startHidden
+        )
+        return (popup, view, tab)
+    }
+
     private func arrowEvent(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> NSEvent {
         return NSEvent.keyEvent(
             with: .keyDown,
@@ -237,6 +549,21 @@ final class MainWindowControllerShortcutTests: XCTestCase {
             context: nil,
             characters: "",
             charactersIgnoringModifiers: "",
+            isARepeat: false,
+            keyCode: keyCode
+        )!
+    }
+
+    private func commandKeyEvent(keyCode: UInt16, character: String) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: character,
+            charactersIgnoringModifiers: character,
             isARepeat: false,
             keyCode: keyCode
         )!

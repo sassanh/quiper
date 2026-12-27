@@ -37,6 +37,20 @@ final class PopupToolbarView: DraggableView {
     var onCollapseMenuItemSelected: ((CollapseMenuItem) -> Void)?
     var onClose: (() -> Void)?
 
+    /// Terminal windows reuse the popup chrome without a page: no
+    /// navigation, refresh/stop, or loading border, so only the title,
+    /// collapse, and close controls remain.
+    private(set) var isTerminal = false
+
+    func setTerminalMode() {
+        isTerminal = true
+        navigationButtonGroup.isHidden = true
+        refreshStopButton.isHidden = true
+        loadingBorderView.stopAnimating()
+        loadingBorderView.isHidden = true
+        needsLayout = true
+    }
+
     /// Whether the strip is minimized: a minimized strip carries the page
     /// title and nothing else — no navigation, refresh/stop, minimize, or
     /// close controls. The title stays so the strip still names its window.
@@ -115,6 +129,7 @@ final class PopupToolbarView: DraggableView {
     /// controls, and that rule wins until the window expands, so this is
     /// the one place the two states are reconciled.
     func updateNavigation(showBack: Bool, showForward: Bool) {
+        guard !isTerminal else { return }
         navigationButtonGroup.update(showBack: showBack, showForward: showForward)
         if areControlsHidden {
             navigationButtonGroup.isHidden = true
@@ -126,6 +141,7 @@ final class PopupToolbarView: DraggableView {
     /// the animated title border — the same indicators the main window
     /// shows while its header is visible.
     func setLoading(_ loading: Bool) {
+        guard !isTerminal else { return }
         refreshStopButton.isLoadingState = loading
         if loading {
             loadingBorderView.startAnimating()
@@ -151,7 +167,9 @@ final class PopupToolbarView: DraggableView {
         collapseButton.isCollapsed = collapsed
         guard areControlsHidden != collapsed else { return }
         areControlsHidden = collapsed
-        refreshStopButton.isHidden = collapsed
+        if !isTerminal {
+            refreshStopButton.isHidden = collapsed
+        }
         collapseButton.isHidden = collapsed
         closeButton.isHidden = collapsed
         QuickTooltip.shared.hide(for: self)
@@ -261,10 +279,16 @@ final class PopupToolbarView: DraggableView {
         let titleAreaX = leftMaxX + gap + titleAreaMargin
         // A minimized strip has no controls, so the title owns the full
         // width between the insets; otherwise it stops short of the slot
-        // the refresh/stop button occupies.
-        let titleRightEdge = areControlsHidden
-            ? bounds.width - inset
-            : refreshStopButton.frame.minX - gap
+        // the refresh/stop button occupies — or of the collapse control
+        // for a terminal window, which has no refresh/stop button.
+        let titleRightEdge: CGFloat
+        if areControlsHidden {
+            titleRightEdge = bounds.width - inset
+        } else if isTerminal {
+            titleRightEdge = collapseButton.frame.minX - gap
+        } else {
+            titleRightEdge = refreshStopButton.frame.minX - gap
+        }
         let titleWidth = max(0, titleRightEdge - titleAreaMargin - titleAreaX)
         let shouldHideTitleArea = titleWidth < 40
 

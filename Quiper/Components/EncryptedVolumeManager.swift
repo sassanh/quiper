@@ -7,6 +7,20 @@ final class EncryptedVolumeManager {
     private init() {}
     
     private var activeVolumeOperations: [UUID: Task<Void, Error>] = [:]
+    private var teardownCallbacks: [@MainActor (UUID) -> Void] = []
+
+    /// Registers a synchronous main-thread teardown that must finish before
+    /// an engine's volume is unmounted or deleted. Quiper uses this to kill
+    /// the engine's terminal PTY before the filesystem under it goes away.
+    func addTeardownCallback(_ callback: @escaping @MainActor (UUID) -> Void) {
+        teardownCallbacks.append(callback)
+    }
+
+    private func notifyTeardown(for serviceID: UUID) {
+        for callback in teardownCallbacks {
+            callback(serviceID)
+        }
+    }
     
     private let baseStorageDir: URL = {
         let isRunningTests = RuntimeEnvironment.areXCTestClassesLoaded
@@ -277,6 +291,7 @@ final class EncryptedVolumeManager {
         if let activeOperation = activeVolumeOperations[serviceID] {
             try await activeOperation.value
             if !isMounted(for: serviceID) {
+                notifyTeardown(for: serviceID)
                 markLocked(serviceID)
                 return
             }
@@ -293,6 +308,7 @@ final class EncryptedVolumeManager {
     }
     
     private func performUnmountVolume(for serviceID: UUID) async throws {
+        notifyTeardown(for: serviceID)
         let mountPointURL = getMountPointURL(for: serviceID)
         
         guard isMounted(for: serviceID) else {
@@ -307,6 +323,7 @@ final class EncryptedVolumeManager {
     }
     
     func deleteVolume(for serviceID: UUID) {
+        notifyTeardown(for: serviceID)
         markLocked(serviceID)
         let bundleURL = getBundleURL(for: serviceID)
         try? FileManager.default.removeItem(at: bundleURL)

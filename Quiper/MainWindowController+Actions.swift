@@ -472,12 +472,12 @@ extension MainWindowController {
 
         NSLog("[MainWindowController] Manual lock requested for service: %@", service.name)
         Task {
-            let tabs = (0..<10)
-                .filter { self.webViewManager.getWebView(for: service, sessionIndex: $0) != nil }
+            let tabs = self.liveSessionIndices(for: service)
                 .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
             guard await self.requestCloseTabs(tabs, reason: .lockService(serviceName: service.name)) else { return }
 
             self.prepareForLockingEncryptedService(service)
+            EngineTerminalManager.shared.destroySurfaces(for: service.id)
             self.webViewManager.tearDownAllWebViews(for: service)
 
             self.updateSessionSelector()
@@ -537,13 +537,13 @@ extension MainWindowController {
             guard !mountedServices.isEmpty else { return }
             Task {
                 let tabs = mountedServices.flatMap { service in
-                    (0..<10)
-                        .filter { self.webViewManager.getWebView(for: service, sessionIndex: $0) != nil }
+                    self.liveSessionIndices(for: service)
                         .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
                 }
                 guard await self.requestCloseTabs(tabs, reason: .lockAllServices) else { return }
                 for service in mountedServices {
                     self.prepareForLockingEncryptedService(service)
+                    EngineTerminalManager.shared.destroySurfaces(for: service.id)
                     self.webViewManager.tearDownAllWebViews(for: service)
                     Task {
                         try? await EncryptedVolumeManager.shared.unmountVolume(for: service.id)
@@ -644,14 +644,26 @@ extension MainWindowController {
     }
 
     @objc func performMenuZoomIn(_ sender: Any?) {
+        if let terminal = focusedTerminalView {
+            terminal.increaseFontSize()
+            return
+        }
         zoom(by: Zoom.step)
     }
 
     @objc func performMenuZoomOut(_ sender: Any?) {
+        if let terminal = focusedTerminalView {
+            terminal.decreaseFontSize()
+            return
+        }
         zoom(by: -Zoom.step)
     }
 
     @objc func performMenuResetZoom(_ sender: Any?) {
+        if let terminal = focusedTerminalView {
+            terminal.resetFontSize()
+            return
+        }
         guard let service = currentService() else { return }
         webViewManager.applyZoom(Zoom.default, for: service.id)
         Settings.shared.clearZoomLevel(for: service.id)
@@ -690,11 +702,17 @@ extension MainWindowController {
         webViewManager.load(url, in: webView)
     }
 
-    /// The find bar for `page`: a popup page's own bar, else the main
-    /// window's bar. Menu-bar Find, Cmd+F, and Cmd+G all route through it.
+    /// The find bar for `page`: a page popup's own bar, the focused popup's
+    /// bar while a popup (including a terminal window) holds key status, or
+    /// the main window's tab-owned bar. Menu-bar Find, Cmd+F, and Cmd+G all
+    /// route through it.
     func findBar(for page: WKWebView?) -> FindBarViewController {
         if let page,
            let popupFindBar = webViewManager?.findBarController(forPopupWebView: page) {
+            return popupFindBar
+        }
+        if let popupWindow = focusedPopupWindow(),
+           let popupFindBar = webViewManager?.findBarController(forPopupWindow: popupWindow) {
             return popupFindBar
         }
         return findBarViewController
@@ -728,14 +746,14 @@ extension MainWindowController {
         // Staying skips the teardown, leaving the engine mounted until the
         // next switch-away re-arms the policy.
         Task {
-            let tabs = (0..<10)
-                .filter { self.webViewManager.getWebView(for: service, sessionIndex: $0) != nil }
+            let tabs = self.liveSessionIndices(for: service)
                 .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
             guard await self.requestCloseTabs(tabs, reason: .switchService(serviceName: service.name)) else {
                 self.refreshServiceSegments()
                 return
             }
             self.prepareForLockingEncryptedService(service)
+            EngineTerminalManager.shared.destroySurfaces(for: service.id)
             self.webViewManager.tearDownAllWebViews(for: service)
             Task {
                 try? await EncryptedVolumeManager.shared.unmountVolume(for: service.id)
@@ -796,8 +814,7 @@ extension MainWindowController {
                 let timeout: TimeInterval = TimeInterval(service.autoLockInactivityTimeout * 60)
                 if now.timeIntervalSince(lastActivityTime) >= timeout {
                     Task {
-                        let tabs = (0..<10)
-                            .filter { self.webViewManager.getWebView(for: service, sessionIndex: $0) != nil }
+                        let tabs = self.liveSessionIndices(for: service)
                             .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
                         guard await self.requestCloseTabs(tabs, reason: .autoLock) else {
                             // Staying snoozes the timer so the dialog does not
@@ -806,6 +823,7 @@ extension MainWindowController {
                             return
                         }
                         self.prepareForLockingEncryptedService(service)
+                        EngineTerminalManager.shared.destroySurfaces(for: service.id)
                         self.webViewManager.tearDownAllWebViews(for: service)
                         Task {
                             try? await EncryptedVolumeManager.shared.unmountVolume(for: service.id)
@@ -839,19 +857,13 @@ extension MainWindowController: CollapsibleSelectorDelegate {
     func selector(_ selector: CollapsibleSelector, isInstantiated index: Int) -> Bool {
         if selector === collapsibleServiceSelector {
             guard services.indices.contains(index) else { return false }
-            let service = services[index]
-            for sessionIdx in 0..<10 {
-                if webViewManager.getWebView(for: service, sessionIndex: sessionIdx) != nil {
-                    return true
-                }
-            }
-            return false
+            return !liveSessionIndices(for: services[index]).isEmpty
         } else if selector === collapsibleSessionSelector {
             guard let service = currentService() else { return false }
             let sessionIndex = service.visibleSessionIndices.indices.contains(index)
                 ? service.visibleSessionIndices[index]
                 : index
-            return webViewManager.getWebView(for: service, sessionIndex: sessionIndex) != nil
+            return isLiveSession(for: service, sessionIndex: sessionIndex)
         }
         return true
     }
@@ -859,19 +871,13 @@ extension MainWindowController: CollapsibleSelectorDelegate {
     func segmentedControl(_ control: SegmentedControl, isInstantiated index: Int) -> Bool {
         if control === serviceSelector {
             guard services.indices.contains(index) else { return false }
-            let service = services[index]
-            for sessionIdx in 0..<10 {
-                if webViewManager.getWebView(for: service, sessionIndex: sessionIdx) != nil {
-                    return true
-                }
-            }
-            return false
+            return !liveSessionIndices(for: services[index]).isEmpty
         } else if control === sessionSelector {
             guard let service = currentService() else { return false }
             let sessionIndex = service.visibleSessionIndices.indices.contains(index)
                 ? service.visibleSessionIndices[index]
                 : index
-            return webViewManager.getWebView(for: service, sessionIndex: sessionIndex) != nil
+            return isLiveSession(for: service, sessionIndex: sessionIndex)
         }
         return true
     }
@@ -1006,14 +1012,15 @@ extension MainWindowController: WebViewManagerDelegate {
         
         // During onboarding, do NOT restore focus to the webview — the HUD must stay first responder
         guard !GhostOnboardingManager.shared.isActive else { return }
-        
+
         window?.makeFirstResponder(webView)
         
         let runFocus: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self = self else { return }
             self.focusInputInActiveWebview()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                self?.focusInputInActiveWebview()
+                guard let self = self else { return }
+                self.focusInputInActiveWebview()
             }
         }
         
@@ -1033,10 +1040,22 @@ extension MainWindowController: WebViewManagerDelegate {
         if Settings.shared.tabSurvivalPolicy != .never,
            let service = services.first(where: { $0.id == serviceID }) {
             let stateURL = EncryptedVolumeManager.shared.tabStateURL(for: serviceID)
-            if let data = try? Data(contentsOf: stateURL),
-               let state = try? JSONDecoder().decode(SecureTabState.self, from: data) {
+            if let state = SecureTabStateStore.load(from: stateURL) {
                 
                 activeIndicesByID[service.id] = state.activeIndex
+
+                // Restore the engine's saved session metadata. Pinned-tab
+                // engines keep their URLs in the engine definition, but
+                // inputs, histories, and popups still belong to sessions.
+                if let secureInputs = state.tabInputs {
+                    webViewManager.restoreTabInputStates([service.id: secureInputs])
+                }
+                if let secureHistories = state.tabPromptHistories {
+                    webViewManager.restoreTabPromptHistories([service.id: secureHistories])
+                }
+                if let secureOverrides = state.tabPromptHistoryEnabledOverrides {
+                    webViewManager.restoreTabPromptHistoryOverrides([service.id: secureOverrides])
+                }
 
                 // Pinned-tab sessions instantiate lazily from the engine
                 // definition; saved addresses are never replayed.

@@ -16,10 +16,10 @@ extension MainWindowController {
 
     /// Confirms with the user when any of `tabs` holds unsaved page state,
     /// then destroys exactly those tabs. Returns false when the user stays,
-    /// in which case nothing is destroyed. Tabs without a live webview are
-    /// ignored: there is no page state left to protect.
+    /// in which case nothing is destroyed. Only tabs with a live webview
+    /// are in this gate.
     func requestCloseTabs(_ tabs: [TabIdentifier], reason: TabCloseReason) async -> Bool {
-        let liveTabs = tabs.filter { webViewManager.webView(for: $0) != nil }
+        let liveTabs = tabs.filter { isLiveSession(for: $0) }
         guard !liveTabs.isEmpty else { return true }
         let blocking = await webViewManager.tabsRequiringConfirmation(liveTabs)
         guard !blocking.isEmpty else {

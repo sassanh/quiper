@@ -41,3 +41,6 @@ docs/.vitepress/dist/
 
 # Bundled settings code editor
 CodeEditorWeb/node_modules/
+
+# Ghostty framework built locally by scripts/build-libghostty.sh
+Vendor/GhosttyKit.xcframework

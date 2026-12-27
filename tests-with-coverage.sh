@@ -105,6 +105,15 @@ esac
 result_bundle="$derived_data_path/TestResult.xcresult"
 rm -rf "$result_bundle"
 
+# xcodebuild resolves GhosttyKit.xcframework before any Run Script phase,
+# so the framework must exist on disk before `xcodebuild test`.
+if [[ "$category" == macos-* ]]; then
+    if [[ ! -d Vendor/GhosttyKit.xcframework ]]; then
+        echo "GhosttyKit.xcframework missing; running scripts/build-libghostty.sh"
+        "$(dirname "$0")/scripts/build-libghostty.sh"
+    fi
+fi
+
 echo "Running $category tests on: $destination"
 
 xcode_arguments=(

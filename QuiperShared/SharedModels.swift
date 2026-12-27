@@ -434,6 +434,9 @@ nonisolated struct PersistedPopupState: Equatable, Codable, Sendable {
     /// the save's per-engine split of the snapshot array cannot shift it.
     /// Structure, not identity: equality ignores it.
     var openerOccurrence: Int? = nil
+    /// A terminal window owns no page address: its entry persists the
+    /// frame and owning session rather than a URL. Nil/false is a web popup.
+    var isTerminal: Bool? = nil
 
     var owner: TabIdentifier {
         TabIdentifier(serviceID: serviceID, sessionIndex: sessionIndex)
@@ -446,6 +449,7 @@ nonisolated struct PersistedPopupState: Equatable, Codable, Sendable {
         lhs.serviceID == rhs.serviceID
             && lhs.sessionIndex == rhs.sessionIndex
             && lhs.url == rhs.url
+            && lhs.isTerminal == rhs.isTerminal
             && lhs.frameX == rhs.frameX
             && lhs.frameY == rhs.frameY
             && lhs.frameWidth == rhs.frameWidth
@@ -455,7 +459,10 @@ nonisolated struct PersistedPopupState: Equatable, Codable, Sendable {
     /// Restore/merge identity: same owning session and URL regardless of
     /// frame, so a moved window does not duplicate across sources.
     func hasSameOwnerAndURL(as other: PersistedPopupState) -> Bool {
-        serviceID == other.serviceID && sessionIndex == other.sessionIndex && url == other.url
+        serviceID == other.serviceID
+            && sessionIndex == other.sessionIndex
+            && url == other.url
+            && isTerminal == other.isTerminal
     }
 }
 

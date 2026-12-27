@@ -126,6 +126,7 @@ enum ShortcutValidator {
         fixed("Inspector", [key(kVK_ANSI_I, [.command, .option])]),
         fixed("Shortcut Help", [key(kVK_ANSI_Slash, [.command, .shift])]),
         fixed("Minimize Overlay", [key(kVK_ANSI_M, [.command, .option])]),
+        fixed("Terminal", [key(kVK_Delete, [.command])]),
         fixed("Quit", [
             key(kVK_ANSI_Q, [.command, .control, .shift]),
             key(kVK_ANSI_Q, [.control, .shift])

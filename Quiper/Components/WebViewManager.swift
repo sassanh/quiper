@@ -37,18 +37,21 @@ protocol WebViewManagerDelegate: AnyObject {
 @MainActor
 final class WebViewWrapperView: NSView {
     weak var interactiveOverlayView: NSView?
+    /// The page this wrapper hosts.
+    weak var pageView: WKWebView?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // `point` arrives in the superview's coordinates (AppKit contract).
         // Convert to our own coordinates to test against the overlay's frame.
+        let pointInSelf: NSPoint
+        if let parent = superview {
+            pointInSelf = convert(point, from: parent)
+        } else {
+            // No superview (isolated unit test): assume the point is already local.
+            pointInSelf = point
+        }
+
         if let overlay = interactiveOverlayView, !overlay.isHidden, overlay.superview === self {
-            let pointInSelf: NSPoint
-            if let parent = superview {
-                pointInSelf = convert(point, from: parent)
-            } else {
-                // No superview (isolated unit test): assume the point is already local.
-                pointInSelf = point
-            }
             if overlay.frame.contains(pointInSelf),
                let hitView = overlay.hitTest(pointInSelf) {
                 return hitView
@@ -419,15 +422,6 @@ final class WebViewManager: NSObject {
         return Self.normalizedTitle(webView.title) ?? lastKnownTitlesByWebView[token]
     }
     
-    func getOpenSessions(for service: Service) -> [(sessionIndex: Int, title: String)] {
-        guard let sessionMap = webviewsByID[service.id] else { return [] }
-        return sessionMap.map { (idx, _) in
-            let displayTitle = sessionTitle(for: service, sessionIndex: idx) ?? "Session \(idx + 1)"
-            return (sessionIndex: idx, title: displayTitle)
-        }
-        .sorted { $0.sessionIndex < $1.sessionIndex }
-    }
-    
     func removeWebView(for service: Service, sessionIndex: Int) {
         removeWebView(for: service.id, sessionIndex: sessionIndex)
     }
@@ -726,12 +720,15 @@ final class WebViewManager: NSObject {
     /// exactly with the page and its title strengthens to stay readable
     /// through the dim.
     func setPopupContentFocusLossLevel(_ level: FocusLossLevel, for popupWindow: NSWindow) {
-        guard let popup = popupWindowsByToken.values.first(where: { $0 === popupWindow }),
-              let hostedWebView = popup.hostedWebView,
-              let wrapper = hostingWrapper(for: hostedWebView) else { return }
+        guard let popup = popupWindowsByToken.values.first(where: { $0 === popupWindow }) else { return }
         let effectiveLevel = popup.isCollapsed ? FocusLossLevel.clear : level
-        wrapper.alphaValue = effectiveLevel.alpha
         popup.toolbarView.setFocusLossDimmed(effectiveLevel)
+        if let hostedWebView = popup.hostedWebView,
+           let wrapper = hostingWrapper(for: hostedWebView) {
+            wrapper.alphaValue = effectiveLevel.alpha
+        } else {
+            popup.hostedTerminalView?.alphaValue = effectiveLevel.alpha
+        }
     }
 
     /// Pushes window focus to every managed webview so the composer recording
@@ -1031,6 +1028,7 @@ final class WebViewManager: NSObject {
             bounds: wrapperView.bounds,
             isPersistent: isUnlocked
         )
+        wrapperView.pageView = webview
         wrapperView.addSubview(webview)
 
         // Add Wrapper to Container
@@ -1163,6 +1161,7 @@ final class WebViewManager: NSObject {
                             
                             // Create the real persistent webview
                             let realWebView = self.createWebViewInstance(for: unlockedService, sessionIndex: sessionIndex, bounds: wrapperView.bounds, isPersistent: true)
+                            wrapperView.pageView = realWebView
                             wrapperView.addSubview(realWebView)
                             
                             // Update maps
@@ -1948,6 +1947,9 @@ final class WebViewManager: NSObject {
         controller.removeAllUserScripts()
 
         stopObservingWebContent(webView)
+        if hostingWrapper?.pageView === webView {
+            hostingWrapper?.pageView = nil
+        }
         webView.removeFromSuperview()
         hostingWrapper?.removeFromSuperview()
     }
@@ -2094,6 +2096,113 @@ final class WebViewManager: NSObject {
         loadExplicitUserURL(url, in: popupWebView)
     }
 
+    /// Builds a session-owned terminal window through the same popup
+    /// construction path as page popups, so default sizing, cascading,
+    /// retained-window behavior, and parent nesting stay single-sourced.
+    @MainActor
+    func makeTerminalPopupWindow(parentWindow: NSWindow, restoredFrame: NSRect?) -> PopupWindow {
+        makePopupWindow(parentWindow: parentWindow, restoredFrame: restoredFrame)
+    }
+
+    /// Registers a terminal window in the popup registry so session
+    /// visibility, stacking, focus restoration, and persistence flow through
+    /// the same lifecycle as page popups.
+    @MainActor
+    @discardableResult
+    func registerTerminalPopupWindow(
+        _ popupWindow: PopupWindow,
+        owner: TabIdentifier,
+        terminalView: EngineTerminalView,
+        title: String,
+        startHidden: Bool
+    ) -> ObjectIdentifier {
+        let token = ObjectIdentifier(popupWindow)
+        popupOwnerByToken[token] = owner
+        popupWindowsByToken[token] = popupWindow
+        popupCreationCounter += 1
+        popupCreationOrder[token] = popupCreationCounter
+        insertIntoStackingOrder(token, parentWindow: popupWindow.parent)
+        popupWindow.hostTerminalContent(terminalView, title: title)
+        popupWindow.onCollapseStateChanged = { [weak self] in
+            self?.delegate?.popupCollapseStateDidChange()
+        }
+        popupWindow.onTerminalSearchStateChanged = { [weak self] tab in
+            self?.terminalSearchStateDidChange(for: tab)
+        }
+        popupWindow.onClose = { [weak self] in
+            self?.unregisterPopupWebView(token: token)
+            EngineTerminalManager.shared.destroySurface(for: owner)
+            self?.delegate?.inputStateRequestSave()
+        }
+        if startHidden {
+            setPopupVisibility(token: token, hidden: true)
+        } else {
+            KeyFocusGate.shared.focus(popupWindow)
+            popupWindow.display()
+        }
+        return token
+    }
+
+    /// Reclaims the registry slot of a terminal window whose close path has
+    /// already torn down its surface.
+    @MainActor
+    func unregisterTerminalPopupWindow(_ window: NSWindow) {
+        guard let token = popupWindowsByToken.first(where: { $0.value === window })?.key else { return }
+        unregisterPopupWebView(token: token)
+    }
+
+    /// The live terminal window owned by `owner`, if one exists.
+    @MainActor
+    func terminalPopupWindow(for owner: TabIdentifier) -> PopupWindow? {
+        for (token, popupWindow) in popupWindowsByToken
+        where popupOwnerByToken[token] == owner && popupWindow.hostedTerminalView != nil {
+            return popupWindow
+        }
+        return nil
+    }
+
+    /// The terminal surface hosted by a managed popup window, or nil for a
+    /// page popup or an unknown window.
+    @MainActor
+    func terminalView(for window: NSWindow) -> EngineTerminalView? {
+        popupWindowsByToken.values.first(where: { $0 === window })?.hostedTerminalView
+    }
+
+    /// Opens the owning session's terminal window when it has none, or
+    /// closes the existing terminal window. Only the terminal window and its
+    /// surface change; the webview session stays untouched.
+    @MainActor
+    @discardableResult
+    func toggleTerminalWindow(for tab: TabIdentifier) -> PopupWindow? {
+        if let existing = terminalPopupWindow(for: tab) {
+            existing.close()
+            return nil
+        }
+        return openTerminalWindow(for: tab)
+    }
+
+    @MainActor
+    @discardableResult
+    func openTerminalWindow(for tab: TabIdentifier) -> PopupWindow? {
+        guard let sessionWebView = webView(for: tab),
+              !isLockedPlaceholder(sessionWebView),
+              let overlayWindow = containerView?.window ?? sessionWebView.window,
+              let service = services.first(where: { $0.id == tab.serviceID }) else {
+            return nil
+        }
+        let shouldShow = hostingWrapper(for: sessionWebView)?.isHidden == false && overlayWindow.isVisible
+        guard let popupWindow = EngineTerminalManager.shared.restoreTerminalWindow(
+            for: tab,
+            service: service,
+            parentWindow: overlayWindow,
+            restoredFrame: nil,
+            startHidden: !shouldShow,
+            in: self
+        ) else { return nil }
+        delegate?.inputStateRequestSave()
+        return popupWindow
+    }
+
     /// Builds a popup window under `parentWindow` — the shared sub-window
     /// chrome, freshly framed and cascaded, or restored to its saved frame.
     @MainActor
@@ -2192,6 +2301,7 @@ final class WebViewManager: NSObject {
         let seedLevel: FocusLossLevel = (Settings.shared.focusLossEffectEnabled && !NSApp.isActive) ? .dimmed : .clear
         wrapper.alphaValue = seedLevel.alpha
         popupWindow.hostWebContent(wrapper)
+        wrapper.pageView = popupWebView
         wrapper.addSubview(popupWebView)
         if startHidden {
             // Relaunch restore: stay ordered out until the session switch /
@@ -2244,8 +2354,7 @@ final class WebViewManager: NSObject {
     }
 
     /// The popup webview hosted by `window`, or nil when `window` is not a
-    /// session popup. Single gate for popup content: callers never reach
-    /// into popup windows directly.
+    /// session popup or hosts a terminal surface instead of a page.
     @MainActor
     func popupWebView(for window: NSWindow) -> WKWebView? {
         for popupWindow in popupWindowsByToken.values where popupWindow === window {
@@ -2313,8 +2422,12 @@ final class WebViewManager: NSObject {
     @MainActor
     func focusPopupContent(_ window: NSWindow) {
         guard let popupWindow = popupWindowsByToken.values.first(where: { $0 === window }),
-              popupWindow.isVisible,
-              let hostedWebView = popupWindow.hostedWebView,
+              popupWindow.isVisible else { return }
+        if let terminalView = popupWindow.hostedTerminalView {
+            popupWindow.makeFirstResponder(terminalView)
+            return
+        }
+        guard let hostedWebView = popupWindow.hostedWebView,
               hostedWebView.superview != nil else { return }
         popupWindow.makeFirstResponder(hostedWebView)
     }
@@ -2456,14 +2569,16 @@ final class WebViewManager: NSObject {
         return false
     }
 
-    /// Single gate for a popup's find bar. Each popup webview owns one
+    /// Single gate for a popup's find bar. Each popup owns one
     /// `FindBarViewController` (same class as main-window tabs, so find
-    /// semantics never drift), attached to the popup's content view.
+    /// semantics never drift), attached to the page's wrapper or, for a
+    /// terminal window, beside the terminal surface inside that window.
     @MainActor
     func findBarController(forPopupWebView webView: WKWebView) -> FindBarViewController? {
         let token = ObjectIdentifier(webView)
-        guard popupWindowsByToken[token] != nil else { return nil }
-        popupFindBars = popupFindBars.filter { $0.value.webView != nil }
+        guard let popupWindow = popupWindowsByToken[token],
+              popupWindow.hostedWebView === webView else { return nil }
+        prunePopupFindBars()
         if let existing = popupFindBars[token], existing.webView === webView {
             return existing
         }
@@ -2478,6 +2593,58 @@ final class WebViewManager: NSObject {
         controller.attach(to: webView, in: hostView)
         popupFindBars[token] = controller
         return controller
+    }
+
+    /// Find bar for a terminal popup window: a sibling of the terminal
+    /// surface inside that window, keyed by the window's popup token.
+    @MainActor
+    func findBarController(forPopupWindow window: NSWindow) -> FindBarViewController? {
+        guard let popupWindow = popupWindowsByToken.values.first(where: { $0 === window }) else {
+            return nil
+        }
+        if let terminalView = popupWindow.hostedTerminalView {
+            let token = ObjectIdentifier(popupWindow)
+            prunePopupFindBars()
+            if let existing = popupFindBars[token],
+               existing.terminalTab == terminalView.tabIdentifier {
+                return existing
+            }
+            let controller = FindBarViewController(terminalTab: terminalView.tabIdentifier)
+            if let findDelegate = delegate as? FindBarDelegate {
+                controller.delegate = findDelegate
+            }
+            controller.attach(toTerminalIn: popupWindow)
+            popupFindBars[token] = controller
+            return controller
+        }
+        if let webView = popupWindow.hostedWebView {
+            return findBarController(forPopupWebView: webView)
+        }
+        return nil
+    }
+
+    private func prunePopupFindBars() {
+        popupFindBars = popupFindBars.filter { token, controller in
+            guard let popupWindow = popupWindowsByToken[token] else { return false }
+            if let webView = controller.webView {
+                return popupWindow.hostedWebView === webView
+            }
+            if let tab = controller.terminalTab {
+                return popupWindow.hostedTerminalView?.tabIdentifier == tab
+            }
+            return false
+        }
+    }
+
+    /// Updates the owning terminal popup's find bar with Ghostty's latest
+    /// search totals/selections.
+    @MainActor
+    func terminalSearchStateDidChange(for tab: TabIdentifier) {
+        for (token, popupWindow) in popupWindowsByToken {
+            guard popupWindow.hostedTerminalView?.tabIdentifier == tab,
+                  let findBar = popupFindBars[token] else { continue }
+            findBar.terminalSearchStateDidChange(tabIdentifier: tab)
+        }
     }
 
     /// Includes hidden and nested session popups, not just attached children.
@@ -2596,15 +2763,28 @@ final class WebViewManager: NSObject {
               let owner = popupOwnerByToken[token],
               // Private sub-windows never persist: their tokens stay in-memory only.
               !privateWebviewTokens.contains(token),
-              webviewsByID[owner.serviceID]?[owner.sessionIndex] != nil,
-              let urlString = persistablePopupURLString(forToken: token),
-              !urlString.isEmpty
+              webviewsByID[owner.serviceID]?[owner.sessionIndex] != nil
         else { return nil }
         // A minimized popup persists the expanded rectangle it returns to,
         // never the toolbar-only strip the restore validator would drop —
         // plus the minimized flag itself, so relaunch brings it back as
         // the strip it was saved from.
         let frame = popupWindow.persistedFrame
+        if popupWindow.hostedTerminalView != nil {
+            return PersistedPopupState(
+                serviceID: owner.serviceID,
+                sessionIndex: owner.sessionIndex,
+                url: "",
+                frameX: frame.origin.x,
+                frameY: frame.origin.y,
+                frameWidth: frame.size.width,
+                frameHeight: frame.size.height,
+                isMinimized: popupWindow.isCollapsed,
+                isTerminal: true
+            )
+        }
+        guard let urlString = persistablePopupURLString(forToken: token),
+              !urlString.isEmpty else { return nil }
         return PersistedPopupState(
             serviceID: owner.serviceID,
             sessionIndex: owner.sessionIndex,
@@ -2651,6 +2831,14 @@ final class WebViewManager: NSObject {
             let ownerPosition = ownerPositionCounts[owner, default: 0]
             ownerPositionCounts[owner] = ownerPosition + 1
             let openerWindow = popup.openerOccurrence.flatMap { windowByOwnerPosition[owner]?[$0] }
+            if popup.isTerminal == true {
+                if let existing = terminalPopupWindow(for: owner) {
+                    windowByOwnerPosition[owner, default: [:]][ownerPosition] = existing
+                } else if let restoredWindow = restoreOneTerminalPopup(popup, openerWindow: openerWindow) {
+                    windowByOwnerPosition[owner, default: [:]][ownerPosition] = restoredWindow
+                }
+                continue
+            }
             guard let normalizedURL = Self.normalizedPopupURLString(popup.url) else { continue }
             let key = PopupOwnerURL(serviceID: popup.serviceID, sessionIndex: popup.sessionIndex, url: normalizedURL)
             let occurrence = (occurrenceByKey[key] ?? 0) + 1
@@ -2671,6 +2859,35 @@ final class WebViewManager: NSObject {
             restoredPopupWindowsByOwnerPosition[owner, default: [:]]
                 .merge(positions) { _, incoming in incoming }
         }
+    }
+
+    /// Restores one persisted terminal window under its live owning session.
+    /// The session remains the source of liveness: no terminal-only session
+    /// is created when its webview is absent or its engine is still locked.
+    @MainActor
+    private func restoreOneTerminalPopup(_ popup: PersistedPopupState, openerWindow: NSWindow?) -> NSWindow? {
+        guard let sessionWebView = webviewsByID[popup.serviceID]?[popup.sessionIndex],
+              !isLockedPlaceholder(sessionWebView),
+              let overlayWindow = containerView?.window ?? sessionWebView.window,
+              let service = services.first(where: { $0.id == popup.serviceID })
+        else { return nil }
+        let frame = NSRect(
+            x: popup.frameX, y: popup.frameY,
+            width: popup.frameWidth, height: popup.frameHeight
+        )
+        let shouldShow = hostingWrapper(for: sessionWebView)?.isHidden == false && overlayWindow.isVisible
+        guard let popupWindow = EngineTerminalManager.shared.restoreTerminalWindow(
+            for: popup.owner,
+            service: service,
+            parentWindow: openerWindow ?? overlayWindow,
+            restoredFrame: validatedRestoredFrame(frame),
+            startHidden: !shouldShow,
+            in: self
+        ) else { return nil }
+        if popup.isMinimized == true {
+            popupWindow.setCollapsed(true, animated: false)
+        }
+        return popupWindow
     }
 
     /// Creates one persisted popup now. The k-th persisted entry for an
@@ -3011,12 +3228,17 @@ final class PopupWindow: NSWindow, NSWindowDelegate {
     /// dim exempts minimized windows, so landing on or off the strip
     /// changes which rule applies and the appearance must be re-judged.
     var onCollapseStateChanged: (@MainActor () -> Void)?
+    /// Set by the manager: Ghostty reported new search state for the
+    /// terminal surface this window hosts.
+    var onTerminalSearchStateChanged: ((TabIdentifier) -> Void)?
     weak var hostedWebView: WKWebView? {
         didSet {
             guard let hostedWebView else { return }
             observeNavigationState(of: hostedWebView)
         }
     }
+    /// The terminal surface this window hosts, or nil for a page popup.
+    private(set) weak var hostedTerminalView: EngineTerminalView?
     let toolbarView = PopupToolbarView(frame: .zero)
     private let outlineView = WindowOutlineView(frame: .zero)
     private var navigationObservations: [NSKeyValueObservation] = []
@@ -3195,7 +3417,7 @@ final class PopupWindow: NSWindow, NSWindowDelegate {
             guard let self else { return }
             if self.isCollapsed {
                 self.toggleCollapsed()
-            } else {
+            } else if self.hostedTerminalView == nil {
                 self.onTitleClick?(self)
             }
         }
@@ -3204,7 +3426,8 @@ final class PopupWindow: NSWindow, NSWindowDelegate {
             self.toggleCollapsed()
         }
         toolbarView.titleLabel.contextMenuProvider = { [weak self] _ in
-            guard let self, let webView = self.hostedWebView else { return nil }
+            guard let self, self.hostedTerminalView == nil,
+                  let webView = self.hostedWebView else { return nil }
             return self.pageTitleContextMenuProvider?(webView)
         }
     }
@@ -3233,6 +3456,18 @@ final class PopupWindow: NSWindow, NSWindowDelegate {
         wrapper.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         wrapper.layer?.masksToBounds = true
         contentView?.addSubview(wrapper, positioned: .below, relativeTo: toolbarView)
+    }
+
+    /// Hosts a terminal surface in this window's content area below the
+    /// toolbar. Terminal windows use the popup chrome without page controls:
+    /// the title names the terminal and only collapse/close remain.
+    func hostTerminalContent(_ terminalView: EngineTerminalView, title: String) {
+        hostedTerminalView = terminalView
+        toolbarView.setTerminalMode()
+        toolbarView.setTitleText(title)
+        terminalView.frame = webContentFrame
+        terminalView.autoresizingMask = [.width, .height]
+        contentView?.addSubview(terminalView, positioned: .below, relativeTo: toolbarView)
     }
 
     /// Mirrors the window title into the toolbar label; a borderless

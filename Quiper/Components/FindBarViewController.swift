@@ -3,6 +3,11 @@ import WebKit
 
 protocol FindBarDelegate: AnyObject {
     func playErrorSound()
+    func findBarVisibilityDidChange(_ controller: FindBarViewController)
+}
+
+extension FindBarDelegate {
+    func findBarVisibilityDidChange(_ controller: FindBarViewController) {}
 }
 
 final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
@@ -18,6 +23,10 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
     
     private weak var targetWebView: WKWebView?
     var webView: WKWebView? { targetWebView }
+    /// The terminal popup this bar belongs to, or nil for a page find bar.
+    private let targetTerminalTab: TabIdentifier?
+    var terminalTab: TabIdentifier? { targetTerminalTab }
+    var isTerminalHosted: Bool { targetTerminalTab != nil }
     private var wasFocusedWhenTabHidden = false
     var windowKeyStateProvider: (NSWindow) -> Bool = { $0.isKeyWindow }
     var isVisible: Bool { !view.isHidden }
@@ -25,6 +34,15 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
         guard let window = view.window, windowKeyStateProvider(window) else { return false }
         return window.firstResponder === findField
             || window.firstResponder === findField.currentEditor()
+    }
+
+    init(terminalTab: TabIdentifier? = nil) {
+        self.targetTerminalTab = terminalTab
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
     
     // State
@@ -55,6 +73,25 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
         view.isHidden = true
         tabView.addSubview(view, positioned: .above, relativeTo: webView)
         (tabView as? WebViewWrapperView)?.interactiveOverlayView = view
+    }
+
+    /// Hosts a terminal popup's find bar inside that popup window as a
+    /// sibling above the terminal surface, never in the main window.
+    func attach(toTerminalIn popupWindow: PopupWindow) {
+        targetWebView = nil
+        guard let host = popupWindow.contentView,
+              let terminalView = popupWindow.hostedTerminalView else { return }
+        let padding: CGFloat = 12
+        let contentFrame = popupWindow.webContentFrame
+        view.frame = NSRect(
+            x: contentFrame.width - barWidth - padding,
+            y: contentFrame.height - barHeight - padding,
+            width: barWidth,
+            height: barHeight
+        )
+        view.autoresizingMask = [.minXMargin, .minYMargin]
+        view.isHidden = true
+        host.addSubview(view, positioned: .above, relativeTo: terminalView)
     }
     
     private func setupFindBar() {
@@ -157,9 +194,26 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
     // MARK: - API
     
     func show() {
+        if let terminalTab = targetTerminalTab {
+            let manager = EngineTerminalManager.shared
+            _ = manager.beginSearch(for: terminalTab)
+            let trimmed = currentFindString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                _ = manager.updateSearch(for: terminalTab, needle: trimmed)
+            }
+            revealBar()
+            updateTerminalFindStatus(for: terminalTab)
+            return
+        }
         guard targetWebView != nil else { return }
+        revealBar()
+        updateFindStatus(matchFound: nil, index: nil, total: nil)
+    }
+
+    private func revealBar() {
         view.isHidden = false
         isFindBarVisible = true
+        delegate?.findBarVisibilityDidChange(self)
         view.window?.makeFirstResponder(findField)
         if findField.stringValue.isEmpty {
             findField.stringValue = currentFindString
@@ -167,7 +221,6 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
         if let editor = findField.currentEditor() {
             editor.selectAll(nil)
         }
-        updateFindStatus(matchFound: nil, index: nil, total: nil)
     }
     
     func hide() {
@@ -192,13 +245,22 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
         view.isHidden = true
         isFindBarVisible = false
         wasFocusedWhenTabHidden = false
+        delegate?.findBarVisibilityDidChange(self)
         findStatusLabel.stringValue = ""
         findDebouncer.cancel()
-        resetFind(in: targetWebView)
+        if let terminalTab = targetTerminalTab {
+            updateFindStatus(matchFound: nil, index: nil, total: nil)
+            _ = EngineTerminalManager.shared.endSearch(for: terminalTab)
+        } else {
+            resetFind(in: targetWebView)
+        }
         if restoreWebViewFocus,
-           let webView = targetWebView,
            let window = view.window, window.isVisible {
-            window.makeFirstResponder(webView)
+            if let terminalView = (window as? PopupWindow)?.hostedTerminalView {
+                window.makeFirstResponder(terminalView)
+            } else if let webView = targetWebView {
+                window.makeFirstResponder(webView)
+            }
         }
     }
     
@@ -214,8 +276,10 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
         if !isFindBarVisible {
             show()
             // Cmd+G (Find Next) implies you want to navigate results, not type.
-            // The original code focuses the webview if opened via Cmd+G.
-            if let webView = targetWebView {
+            // Return keys to the terminal or page the find bar rides over.
+            if let terminalView = (view.window as? PopupWindow)?.hostedTerminalView {
+                view.window?.makeFirstResponder(terminalView)
+            } else if let webView = targetWebView {
                 view.window?.makeFirstResponder(webView)
             }
         }
@@ -252,20 +316,55 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
     }
     
     private func performFind(forward: Bool, newSearch: Bool = false) {
-        guard isFindBarVisible, let webView = targetWebView else { return }
+        guard isFindBarVisible else { return }
+        if let terminalTab = targetTerminalTab {
+            performTerminalFind(for: terminalTab, forward: forward, newSearch: newSearch)
+            return
+        }
+        guard let webView = targetWebView else { return }
         
         let searchString = findField.stringValue
         if newSearch && searchString == currentFindString {
             return
         }
-        
         currentFindString = searchString
         let trimmed = currentFindString.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             resetFind(in: webView)
             return
         }
-        
+        searchPage(webView: webView, query: trimmed, forward: forward, newSearch: newSearch)
+    }
+
+    private func performTerminalFind(for tab: TabIdentifier, forward: Bool, newSearch: Bool) {
+        let searchString = findField.stringValue
+        if newSearch && searchString == currentFindString {
+            return
+        }
+        currentFindString = searchString
+        let trimmed = currentFindString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let manager = EngineTerminalManager.shared
+        if trimmed.isEmpty {
+            updateFindStatus(matchFound: nil, index: nil, total: nil)
+            _ = manager.endSearch(for: tab)
+            return
+        }
+        if newSearch {
+            if manager.searchState(for: tab) == nil {
+                _ = manager.beginSearch(for: tab)
+            }
+            _ = manager.updateSearch(for: tab, needle: trimmed)
+        } else {
+            if manager.searchState(for: tab) == nil {
+                _ = manager.beginSearch(for: tab)
+                _ = manager.updateSearch(for: tab, needle: trimmed)
+            }
+            _ = manager.navigateSearch(for: tab, forward: forward)
+        }
+        updateTerminalFindStatus(for: tab)
+    }
+
+    private func searchPage(webView: WKWebView, query trimmed: String, forward: Bool, newSearch: Bool) {
         let escaped = WebScripts.escapeForJavaScript(trimmed)
         let script = WebScripts.makeFindScript(search: escaped, backwards: !forward, resetSelection: newSearch)
         
@@ -285,6 +384,35 @@ final class FindBarViewController: NSViewController, NSSearchFieldDelegate {
             } else {
                 self.updateFindStatus(matchFound: false, index: nil, total: nil)
             }
+        }
+    }
+
+    func terminalSearchStateDidChange(tabIdentifier: TabIdentifier) {
+        guard targetTerminalTab == tabIdentifier else { return }
+        updateTerminalFindStatus(for: tabIdentifier)
+    }
+
+    private func updateTerminalFindStatus(for tab: TabIdentifier) {
+        let trimmed = currentFindString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let state = EngineTerminalManager.shared.searchState(for: tab) else {
+            findStatusLabel?.stringValue = ""
+            return
+        }
+        guard let total = state.total else {
+            if let selected = state.selected {
+                updateFindStatus(matchFound: true, index: Int(selected) + 1, total: nil)
+            } else {
+                findStatusLabel?.stringValue = ""
+            }
+            return
+        }
+        if total == 0 {
+            updateFindStatus(matchFound: false, index: nil, total: 0)
+        } else if let selected = state.selected {
+            updateFindStatus(matchFound: true, index: Int(selected) + 1, total: Int(total))
+        } else {
+            updateFindStatus(matchFound: true, index: nil, total: Int(total))
         }
     }
     

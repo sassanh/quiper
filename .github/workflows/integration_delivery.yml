@@ -96,7 +96,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: nightly-preflight
     if: needs.nightly-preflight.outputs.should_run == 'true'
-    runs-on: macos-26
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
@@ -140,6 +140,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Restore GhosttyKit
+        if: startsWith(matrix.category, 'macos-')
+        id: ghosttykit
+        uses: actions/cache/restore@v4
+        with:
+          path: Vendor/GhosttyKit.xcframework
+          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh') }}
+
       - name: Select Xcode 26.1.1
         if: startsWith(matrix.category, 'macos-')
         run: sudo xcode-select -s /Applications/Xcode_26.1.1.app
@@ -166,6 +174,14 @@ jobs:
 
       - name: Run tests with coverage
         run: ./tests-with-coverage.sh "${{ matrix.category }}" -retry-tests-on-failure -test-iterations 2
+
+      - name: Save GhosttyKit
+        if: always() && startsWith(matrix.category, 'macos-') && steps.ghosttykit.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: Vendor/GhosttyKit.xcframework
+          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh') }}
 
       - name: Verify test results
         run: ./scripts/verify-test-results.sh "${{ matrix.result_bundle }}" "${{ matrix.min_tests }}"
@@ -195,12 +211,17 @@ jobs:
 
   build:
     name: Build
-    runs-on: macos-26
+    runs-on: macos-latest
     needs: tests
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-tags: true
+      - name: Restore GhosttyKit
+        uses: actions/cache/restore@v4
+        with:
+          path: Vendor/GhosttyKit.xcframework
+          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh') }}
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:

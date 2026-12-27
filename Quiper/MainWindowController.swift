@@ -164,6 +164,23 @@ nonisolated struct SecureTabState: Codable, Sendable {
     }
 }
 
+/// Persistence boundary for one encrypted engine's secure tab snapshot.
+nonisolated enum SecureTabStateStore {
+    static func save(_ state: SecureTabState, to url: URL) {
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        try? data.write(to: url)
+    }
+
+    static func load(from url: URL) -> SecureTabState? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(SecureTabState.self, from: data)
+    }
+
+    static func clear(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
     static let jsTools: [String: String] = [
@@ -551,13 +568,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func focusInputInActiveWebviewWithFallback() {
         guard !GhostOnboardingManager.shared.isActive else { return }
-        
+
         let runFocus: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self = self else { return }
             if let webView = self.currentWebView() {
                 self.window?.makeFirstResponder(webView)
+                self.focusInputInActiveWebview()
             }
-            self.focusInputInActiveWebview()
         }
         
         // Warm up WebKit's internal focus chain. When the window comes back from
@@ -613,6 +630,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func performCustomAction(_ action: CustomAction) {
+        // Custom actions run page scripts; in front of a terminal they must
+        // not touch the page underneath, whether triggered by shortcut or menu.
+        guard focusedTerminalView == nil else { return }
         guard let service = currentService(), let webView = currentWebView() else { return }
         // Engine actions always run on the main window's active tab. When a
         // sub-window (private or not) holds key status, the main window is
@@ -786,7 +806,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // session's popups at their preserved frames. With no live session
         // (empty state) everything stays hidden.
         if let service = currentService() {
-            if webViewManager?.getOpenSessions(for: service).isEmpty == true {
+            if liveSessionIndices(for: service).isEmpty {
                 webViewManager?.hideAllSessionPopups()
             } else {
                 let activeIndex = activeIndicesByID[service.id] ?? 0
@@ -1215,29 +1235,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             
             // Extract and save encrypted services securely
             for svc in services where svc.isEncrypted {
-                if let sessions = allOpenTabs[svc.id] {
-                    // Only save to secure storage if it's currently unlocked
-                    if EncryptedVolumeManager.shared.isUnlocked(for: svc.id) {
-                        let activeIdx = activeIndicesByID[svc.id] ?? 0
-                        let secureTitles = allTabTitles[svc.id]
-                        let secureInputs = allTabInputs[svc.id]
-                        let secureHistories = allPromptHistories[svc.id]
-                        let secureOverrides = allPromptHistoryOverrides[svc.id]
-                        let securePopups = allPopups.filter { $0.serviceID == svc.id }
-                        let secureState = SecureTabState(
-                            activeIndex: activeIdx,
-                            openTabs: sessions,
-                            tabTitles: secureTitles,
-                            tabInputs: secureInputs,
-                            tabPromptHistories: secureHistories,
-                            tabPromptHistoryEnabledOverrides: secureOverrides,
-                            popups: securePopups.isEmpty ? nil : securePopups
-                        )
-                        let stateURL = EncryptedVolumeManager.shared.tabStateURL(for: svc.id)
-                        if let data = try? JSONEncoder().encode(secureState) {
-                            try? data.write(to: stateURL)
-                        }
-                    }
+                let secureSessions = allOpenTabs[svc.id] ?? [:]
+                let secureTitles = allTabTitles[svc.id]
+                let secureInputs = allTabInputs[svc.id]
+                let secureHistories = allPromptHistories[svc.id]
+                let secureOverrides = allPromptHistoryOverrides[svc.id]
+                let securePopups = allPopups.filter { $0.serviceID == svc.id }
+                let hasSecureState = !secureSessions.isEmpty
+                    || secureTitles != nil
+                    || secureInputs != nil
+                    || secureHistories != nil
+                    || secureOverrides != nil
+                    || !securePopups.isEmpty
+                // Only save to secure storage if it's currently unlocked and
+                // the engine owns any persisted session state.
+                let isUnlocked = EncryptedVolumeManager.shared.isUnlocked(for: svc.id)
+                if hasSecureState, isUnlocked {
+                    let activeIdx = activeIndicesByID[svc.id] ?? 0
+                    let secureState = SecureTabState(
+                        activeIndex: activeIdx,
+                        openTabs: secureSessions,
+                        tabTitles: secureTitles,
+                        tabInputs: secureInputs,
+                        tabPromptHistories: secureHistories,
+                        tabPromptHistoryEnabledOverrides: secureOverrides,
+                        popups: securePopups.isEmpty ? nil : securePopups
+                    )
+                    SecureTabStateStore.save(
+                        secureState,
+                        to: EncryptedVolumeManager.shared.tabStateURL(for: svc.id)
+                    )
+                } else if !hasSecureState, isUnlocked {
+                    // The last session of an unlocked engine was closed: drop
+                    // the secure snapshot so the next unlock cannot resurrect it.
+                    SecureTabStateStore.clear(
+                        at: EncryptedVolumeManager.shared.tabStateURL(for: svc.id)
+                    )
                 }
                 // Remove from the global unencrypted state
                 allOpenTabs.removeValue(forKey: svc.id)
@@ -1323,48 +1356,62 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
 
+        // Read unlocked encrypted engines' secure state once. Popups restore
+        // only for sessions that already have a webview.
+        var secureStates: [UUID: SecureTabState] = [:]
+        for service in services where service.isEncrypted && EncryptedVolumeManager.shared.isUnlocked(for: service.id) {
+            let stateURL = EncryptedVolumeManager.shared.tabStateURL(for: service.id)
+            if let secureState = SecureTabStateStore.load(from: stateURL) {
+                secureStates[service.id] = secureState
+            }
+        }
+
         // Restore tab input states
         webViewManager.restoreTabInputStates(savedState.tabInputs)
         webViewManager.restoreTabPromptHistories(savedState.tabPromptHistories)
         webViewManager.restoreTabPromptHistoryOverrides(savedState.tabPromptHistoryEnabledOverrides)
+        for (svcID, secureState) in secureStates {
+            if let secureInputs = secureState.tabInputs {
+                webViewManager.restoreTabInputStates([svcID: secureInputs])
+            }
+            if let secureHistories = secureState.tabPromptHistories {
+                webViewManager.restoreTabPromptHistories([svcID: secureHistories])
+            }
+            if let secureOverrides = secureState.tabPromptHistoryEnabledOverrides {
+                webViewManager.restoreTabPromptHistoryOverrides([svcID: secureOverrides])
+            }
+        }
 
-        // Restore open tabs
-        // Global popups come first, then each unlocked engine's secure ones:
-        // cross-service order is irrelevant (only the active tab's popups
-        // ever show), within-service creation order is preserved on both
-        // the save split and this restore.
+        // Restore open tabs. Global popups come first, then each unlocked
+        // engine's secure ones: cross-service order is irrelevant (only the
+        // active tab's popups ever show), within-service creation order is
+        // preserved on both the save split and this restore.
         var restoredPopups = savedState.popups ?? []
-        for (svcID, sessions) in savedState.openTabs {
-            guard let service = services.first(where: { $0.id == svcID }) else { continue }
+        for service in services {
+            if let securePopups = secureStates[service.id]?.popups {
+                restoredPopups.append(contentsOf: securePopups)
+            }
+        }
+        for service in services {
             // Pinned-tab sessions always instantiate from the engine
             // definition when selected; saved addresses are ignored.
             guard !service.isPinnedTabs else { continue }
-            
-            var secureSessions = sessions
-            var restoredTitles = savedState.tabTitles[svcID] ?? [:]
-            if service.isEncrypted && EncryptedVolumeManager.shared.isUnlocked(for: service.id) {
-                let stateURL = EncryptedVolumeManager.shared.tabStateURL(for: service.id)
-                if let data = try? Data(contentsOf: stateURL),
-                   let secureState = try? JSONDecoder().decode(SecureTabState.self, from: data) {
-                    secureSessions = secureState.openTabs
-                    restoredTitles = secureState.tabTitles ?? [:]
-                    if let secureInputs = secureState.tabInputs {
-                        webViewManager.restoreTabInputStates([service.id: secureInputs])
-                    }
-                    if let secureHistories = secureState.tabPromptHistories {
-                        webViewManager.restoreTabPromptHistories([service.id: secureHistories])
-                    }
-                    if let secureOverrides = secureState.tabPromptHistoryEnabledOverrides {
-                        webViewManager.restoreTabPromptHistoryOverrides([service.id: secureOverrides])
-                    }
-                    if let securePopups = secureState.popups {
-                        restoredPopups.append(contentsOf: securePopups)
-                    }
-                }
+
+            let sessions: [Int: String]
+            let restoredTitles: [Int: String]
+            if service.isEncrypted {
+                guard let secureState = secureStates[service.id] else { continue }
+                sessions = secureState.openTabs
+                restoredTitles = secureState.tabTitles ?? [:]
+            } else {
+                guard let plaintextSessions = savedState.openTabs[service.id] else { continue }
+                sessions = plaintextSessions
+                restoredTitles = savedState.tabTitles[service.id] ?? [:]
             }
-            
+            guard !sessions.isEmpty else { continue }
+
             let activeIndex = activeIndicesByID[service.id] ?? 0
-            for (sessionIndex, urlString) in secureSessions {
+            for (sessionIndex, urlString) in sessions {
                 // Pre-instantiate the webview with its restored URL
                 _ = webViewManager.getOrCreateWebView(for: service, sessionIndex: sessionIndex, dragArea: dragArea, targetURL: urlString, restoredTitle: restoredTitles[sessionIndex], loadImmediately: (sessionIndex == activeIndex))
 

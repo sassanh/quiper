@@ -46,6 +46,14 @@ echo "🏗️  Building $APP_NAME v$APP_VERSION ($APP_BUILD)..."
 # Clean previous builds
 rm -rf "$BUILD_DIR"
 
+# libghostty is built from official Ghostty source into Vendor/ and is not
+# committed. Provision it before xcodebuild asks for the framework.
+LIBGHOSTTY_XCFRAMEWORK="Vendor/GhosttyKit.xcframework"
+if [ ! -d "$LIBGHOSTTY_XCFRAMEWORK" ]; then
+	echo "📦 GhosttyKit.xcframework missing; running scripts/build-libghostty.sh..."
+	"$(dirname "$0")/scripts/build-libghostty.sh"
+fi
+
 # Build with xcodebuild
 SIGNING_IDENTITY=${SIGNING_IDENTITY:-"-"}
 
@@ -105,6 +113,18 @@ if [ "$CONFIGURATION" = "Release" ]; then
 		echo "❌ Error: QuiperEngineShell is not universal (architectures: ${HELPER_ARCHS:-unknown})"
 		exit 1
 	fi
+	# The xcframework slice the app links into its binary must cover both
+	# architectures too; a single-arch Ghostty would silently limit the app.
+	LIBGHOSTTY_BINARY="$LIBGHOSTTY_XCFRAMEWORK/macos-arm64_x86_64/ghostty-internal.a"
+	if [ ! -f "$LIBGHOSTTY_BINARY" ]; then
+		echo "❌ Error: libghostty macOS slice not found at $LIBGHOSTTY_BINARY"
+		exit 1
+	fi
+	LIBGHOSTTY_ARCHS=$(lipo -archs "$LIBGHOSTTY_BINARY" 2>/dev/null || true)
+	if [[ "$LIBGHOSTTY_ARCHS" != *arm64* || "$LIBGHOSTTY_ARCHS" != *x86_64* ]]; then
+		echo "❌ Error: libghostty macOS slice is not universal (architectures: ${LIBGHOSTTY_ARCHS:-unknown})"
+		exit 1
+	fi
 fi
 
 # Copy to root for easy access. Replace, never merge: leftover files from
@@ -135,6 +155,13 @@ if [ "$SIGNING_IDENTITY" != "-" ] && command -v codesign >/dev/null 2>&1; then
 		# the outer seal is applied.
 		ENGINE_SHELL="$APP_NAME.app/Contents/MacOS/QuiperEngineShell"
 		codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$ENGINE_SHELL"
+		# If the Ghostty slice ever embeds a dylib, it is nested code too. The
+		# static slice needs no pass here.
+		for dylib in "$APP_NAME.app/Contents/Frameworks/"*.dylib; do
+			if [ -f "$dylib" ]; then
+				codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$dylib"
+			fi
+		done
 		codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" --entitlements "$XCENT" "$APP_NAME.app"
 	fi
 fi
