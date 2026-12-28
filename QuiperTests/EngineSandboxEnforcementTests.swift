@@ -61,6 +61,16 @@ struct EngineSandboxEnforcementTests {
             "the app bundle must embed QuiperEngineShell at \(helperURL.path)"
         )
 
+        let layout = EngineSandboxLayout.layout(in: scratch.engine)
+        try layout.createDirectories()
+        let staleLink = layout.binURL.appendingPathComponent(
+            EngineSandboxCommands.installedName(for: "stale-command")
+        )
+        try FileManager.default.createSymbolicLink(
+            atPath: staleLink.path,
+            withDestinationPath: helperURL.path
+        )
+
         let result = try runProcess(
             executablePath: helperURL.path,
             arguments: [
@@ -70,6 +80,7 @@ struct EngineSandboxEnforcementTests {
             ],
             standardInput: """
             print -r -- "$PATH"
+            print -r -- "$(qpr-version)"
             cat <<EOF
             heredoc-ok
             EOF
@@ -78,7 +89,6 @@ struct EngineSandboxEnforcementTests {
         )
 
         #expect(result.status == 0, "helper failed: \(result.standardError)")
-        let layout = EngineSandboxLayout.layout(in: scratch.engine)
         let expected = EngineSandboxEnvironment.path(
             sandboxBin: layout.binURL.path,
             hostEntries: EngineSandboxHostPath.entries()
@@ -88,6 +98,17 @@ struct EngineSandboxEnforcementTests {
             .map { $0.trimmingCharacters(in: .whitespaces) }
         #expect(outputLines.first == expected, "\(result.standardOutput)")
         #expect(outputLines.contains("heredoc-ok"), "\(result.standardOutput)")
+        #expect(outputLines.contains(Bundle.main.versionDisplayString), "\(result.standardOutput)")
+        #expect(!FileManager.default.fileExists(atPath: staleLink.path))
+        let helperDestination = EngineSandboxLayout.canonicalPath(of: helperURL.path)
+        for command in EngineSandboxCommands.all {
+            let link = layout.binURL.appendingPathComponent(
+                EngineSandboxCommands.installedName(for: command.name)
+            )
+            #expect(
+                try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == helperDestination
+            )
+        }
     }
 
     private func runProcess(

@@ -7,6 +7,10 @@ import Foundation
 /// write-jail profile, points `HOME`, `TMPDIR`, and `PATH` into the sandbox,
 /// and execs the shell. The helper process becomes the shell, so the PTY
 /// child is one process and the profile covers everything it forks.
+///
+/// The same binary is also every engine helper command: each command name in
+/// `sandbox/bin` is a symlink back to this executable, and the invocation
+/// name selects the command before shell parsing begins.
 
 private let usageText = """
 usage: QuiperEngineShell --engine-directory <path> [options]
@@ -25,6 +29,10 @@ private enum ExitCode {
 private func fail(_ message: String, code: Int32) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(code)
+}
+
+private func logWarning(_ message: String) {
+    FileHandle.standardError.write(Data(("warning: \(message)\n").utf8))
 }
 
 private func loginShellPath() -> String {
@@ -71,6 +79,14 @@ private func execShell(_ sandboxExecPath: String, profile: String, shellPath: St
 
 @MainActor
 private func run() -> Int32 {
+    let invocationName = URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
+    if invocationName != EngineSandboxCommands.launcherName {
+        guard let command = EngineSandboxCommands.command(named: invocationName) else {
+            fail("unknown command \(invocationName)\n\(usageText)", code: ExitCode.usage)
+        }
+        return command.run(Array(CommandLine.arguments.dropFirst()))
+    }
+
     var engineDirectoryPath: String?
     var outbound = EngineSandboxOutbound.anyIP
     var shellPath: String?
@@ -130,6 +146,17 @@ private func run() -> Int32 {
             "could not create the sandbox in \(layout.rootURL.path): \(error.localizedDescription)",
             code: ExitCode.failure
         )
+    }
+    do {
+        let skipped = try EngineSandboxCommands.install(
+            in: layout,
+            executableURL: EngineSandboxExecutable.currentURL()
+        )
+        for url in skipped {
+            logWarning("\(url.path) is not a symlink; leaving it unchanged")
+        }
+    } catch {
+        logWarning("could not install the engine commands in \(layout.binURL.path): \(error.localizedDescription)")
     }
 
     let sandboxExecPath = "/usr/bin/sandbox-exec"

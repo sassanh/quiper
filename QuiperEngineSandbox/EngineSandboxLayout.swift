@@ -24,7 +24,9 @@ struct EngineSandboxLayout: Equatable, Sendable {
         engineDirectoryURL.appendingPathComponent(Self.rootDirectoryName, isDirectory: true)
     }
 
-    /// Sandbox prefix for tools installed into this engine.
+    /// Sandbox prefix for Quiper's helper commands (symlinks to the single
+    /// engine helper binary, managed by `EngineSandboxCommands`) and any other
+    /// tools installed into this engine.
     var binURL: URL { rootURL.appendingPathComponent("bin", isDirectory: true) }
     var libURL: URL { rootURL.appendingPathComponent("lib", isDirectory: true) }
     var etcURL: URL { rootURL.appendingPathComponent("etc", isDirectory: true) }

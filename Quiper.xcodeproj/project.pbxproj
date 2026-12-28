@@ -199,6 +199,11 @@
 			path = QuiperEngineSandbox;
 			sourceTree = "<group>";
 		};
+		9E5B10102EDB00000024996F /* QuiperVersionSupport */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = QuiperVersionSupport;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -286,6 +291,7 @@
 				915539042EDAE8C30024996F /* QuiperLinkHelper */,
 				9E5B10022EDB00000024996F /* QuiperEngineShell */,
 				9E5B10032EDB00000024996F /* QuiperEngineSandbox */,
+				9E5B10102EDB00000024996F /* QuiperVersionSupport */,
 				914C2A3230BC5AAF005E5460 /* Recovered References */,
 			);
 			sourceTree = "<group>";
@@ -337,6 +343,7 @@
 				9155369C2EDAE8C30024996F /* Quiper */,
 				915538102EDAE8C30024996F /* QuiperShared */,
 				9E5B10032EDB00000024996F /* QuiperEngineSandbox */,
+				9E5B10102EDB00000024996F /* QuiperVersionSupport */,
 			);
 			name = Quiper;
 			packageProductDependencies = (
@@ -406,6 +413,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				915538102EDAE8C30024996F /* QuiperShared */,
+				9E5B10102EDB00000024996F /* QuiperVersionSupport */,
 				915538112EDAE8C30024996F /* QuiperiOS */,
 			);
 			name = QuiperiOS;
@@ -498,6 +506,7 @@
 			fileSystemSynchronizedGroups = (
 				9E5B10022EDB00000024996F /* QuiperEngineShell */,
 				9E5B10032EDB00000024996F /* QuiperEngineSandbox */,
+				9E5B10102EDB00000024996F /* QuiperVersionSupport */,
 			);
 			name = QuiperEngineShell;
 			packageProductDependencies = (
