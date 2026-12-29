@@ -19,8 +19,9 @@ extension MainWindowController {
         return currentTabIdentifier()
     }
 
-    /// Closes the owning session's terminal window if one is open,
-    /// otherwise opens one. The webview session is unchanged.
+    /// Hides or shows the owning session's terminal window, opening one only
+    /// when none exists. The surface and webview session stay alive across
+    /// hide/show.
     @objc func toggleTerminalFromMenu(_ sender: Any?) {
         guard let tab = terminalTabForToggle() else { return }
         webViewManager?.toggleTerminalWindow(for: tab)

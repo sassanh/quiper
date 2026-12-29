@@ -278,13 +278,16 @@ final class MainWindowControllerShortcutTests: XCTestCase {
         XCTAssertTrue(popup.firstResponder === view)
     }
 
-    func testCommandBackspaceClosesOnlyOwningSessionsTerminalPopup() throws {
+    func testCommandBackspaceHidesAndShowsSameTerminalWindow() throws {
         let controller = makeController()
         controller.switchSession(to: 0)
         controller.switchSession(to: 1)
         controller.switchSession(to: 0)
         let service = controller.services[0]
         let manager = try XCTUnwrap(controller.webViewManager)
+        let window = try XCTUnwrap(controller.window)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
         let first = try makeTerminalPopup(
             in: controller,
             service: service,
@@ -295,21 +298,49 @@ final class MainWindowControllerShortcutTests: XCTestCase {
             service: service,
             sessionIndex: 1
         )
-        defer { second.popup.close() }
+        defer {
+            first.popup.close()
+            second.popup.close()
+        }
+        manager.syncPopupVisibility(forActiveTab: first.tab)
+        XCTAssertTrue(first.popup.isVisible)
+        XCTAssertFalse(second.popup.isVisible)
+        let firstView = first.popup.hostedTerminalView
+        let secondView = second.popup.hostedTerminalView
 
-        let handled = controller.handleCommandShortcut(
+        let hideHandled = controller.handleCommandShortcut(
             event: commandKeyEvent(keyCode: UInt16(kVK_Delete), character: "")
         )
 
-        XCTAssertTrue(handled)
-        XCTAssertNil(manager.terminalPopupWindow(for: first.tab))
-        XCTAssertTrue(manager.terminalPopupWindow(for: second.tab) === second.popup)
+        XCTAssertTrue(hideHandled)
+        XCTAssertFalse(first.popup.isVisible)
+        XCTAssertTrue(manager.terminalPopupWindow(for: first.tab) === first.popup)
+        XCTAssertTrue(manager.terminalView(for: first.popup) === firstView)
+        XCTAssertTrue(manager.isPopupWindow(first.popup))
         XCTAssertNotNil(manager.getWebView(for: service, sessionIndex: 0))
         XCTAssertNotNil(manager.getWebView(for: service, sessionIndex: 1))
+        XCTAssertTrue(manager.terminalPopupWindow(for: second.tab) === second.popup)
+        XCTAssertTrue(second.popup.hostedTerminalView === secondView)
         XCTAssertEqual(controller.liveSessionIndices(for: service), [0, 1])
+
+        // A session visibility sync must not resurrect a terminal the user hid.
+        manager.syncPopupVisibility(forActiveTab: first.tab)
+        XCTAssertFalse(first.popup.isVisible)
+        XCTAssertFalse(second.popup.isVisible)
+
+        let showHandled = controller.handleCommandShortcut(
+            event: commandKeyEvent(keyCode: UInt16(kVK_Delete), character: "")
+        )
+
+        XCTAssertTrue(showHandled)
+        XCTAssertTrue(first.popup.isVisible)
+        XCTAssertTrue(manager.terminalPopupWindow(for: first.tab) === first.popup)
+        XCTAssertTrue(first.popup.hostedTerminalView === firstView)
+        XCTAssertFalse(second.popup.isVisible)
+        XCTAssertTrue(manager.terminalPopupWindow(for: second.tab) === second.popup)
         let snapshot = manager.getPopupSnapshotState()
-        XCTAssertEqual(snapshot.map(\.owner), [second.tab])
-        XCTAssertEqual(snapshot.first?.isTerminal, true)
+        XCTAssertEqual(snapshot.map(\.owner), [first.tab, second.tab])
+        XCTAssertEqual(snapshot.compactMap(\.isTerminal), [true, true])
     }
 
     func testCommandBackspaceInEmptyStateCreatesNoTerminalOrSession() throws {

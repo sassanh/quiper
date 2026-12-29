@@ -198,10 +198,10 @@ final class TerminalMenuDelegate: NSObject, NSMenuDelegate {
         let available = !service.isEncrypted || EncryptedVolumeManager.shared.isUnlocked(for: service.id)
         item.isHidden = !available
         item.target = controller
-        let ownsTerminal = controller.currentTabIdentifier().flatMap {
+        let terminalWindow = controller.currentTabIdentifier().flatMap {
             controller.webViewManager?.terminalPopupWindow(for: $0)
-        } != nil
-        item.state = ownsTerminal ? .on : .off
+        }
+        item.state = terminalWindow?.isVisible == true ? .on : .off
     }
 }
 

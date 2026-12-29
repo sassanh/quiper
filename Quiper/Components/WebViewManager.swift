@@ -84,6 +84,10 @@ final class WebViewManager: NSObject {
     private var popupOwnerByToken: [ObjectIdentifier: TabIdentifier] = [:]
     private var popupWindowsByToken: [ObjectIdentifier: PopupWindow] = [:]
     private var popupCreationOrder: [ObjectIdentifier: Int] = [:]
+    // Terminal windows the user hid with the terminal toggle. Hiding keeps
+    // the window and its surface alive; session visibility syncs leave it
+    // ordered out until the toggle shows it again.
+    private var userHiddenPopupTokens: Set<ObjectIdentifier> = []
     private var popupCreationCounter = 0
     // Live popup stacking, back to front (the last entry renders on top).
     // The window tree stays in AppKit's parent links; this sequence is the
@@ -2155,9 +2159,15 @@ final class WebViewManager: NSObject {
     /// The live terminal window owned by `owner`, if one exists.
     @MainActor
     func terminalPopupWindow(for owner: TabIdentifier) -> PopupWindow? {
+        terminalPopupEntry(for: owner)?.window
+    }
+
+    private func terminalPopupEntry(
+        for owner: TabIdentifier
+    ) -> (token: ObjectIdentifier, window: PopupWindow)? {
         for (token, popupWindow) in popupWindowsByToken
         where popupOwnerByToken[token] == owner && popupWindow.hostedTerminalView != nil {
-            return popupWindow
+            return (token, popupWindow)
         }
         return nil
     }
@@ -2169,15 +2179,27 @@ final class WebViewManager: NSObject {
         popupWindowsByToken.values.first(where: { $0 === window })?.hostedTerminalView
     }
 
-    /// Opens the owning session's terminal window when it has none, or
-    /// closes the existing terminal window. Only the terminal window and its
-    /// surface change; the webview session stays untouched.
+    /// Hides the owning session's terminal window when it is showing, or
+    /// shows the existing window when it is hidden. Hiding and showing keep
+    /// the same window and surface alive; a new terminal opens only when the
+    /// session has none.
     @MainActor
     @discardableResult
     func toggleTerminalWindow(for tab: TabIdentifier) -> PopupWindow? {
-        if let existing = terminalPopupWindow(for: tab) {
-            existing.close()
-            return nil
+        if let entry = terminalPopupEntry(for: tab) {
+            let isHidden = userHiddenPopupTokens.contains(entry.token)
+                || !entry.window.isVisible
+            if isHidden {
+                userHiddenPopupTokens.remove(entry.token)
+                setPopupVisibility(token: entry.token, hidden: false)
+                if entry.window.isVisible {
+                    KeyFocusGate.shared.focusPopup(entry.window)
+                }
+            } else {
+                userHiddenPopupTokens.insert(entry.token)
+                setPopupVisibility(token: entry.token, hidden: true)
+            }
+            return entry.window
         }
         return openTerminalWindow(for: tab)
     }
@@ -2679,7 +2701,8 @@ final class WebViewManager: NSObject {
         // Two passes so a show can never be buried by a later hide; the
         // show pass runs back to front through the stacking order, each
         // re-add topping the ones already shown, so the finished stack
-        // matches the order interaction built before the switch.
+        // matches the order interaction built before the switch. A terminal
+        // the user hid stays ordered out until the terminal toggle shows it.
         let orderedTokens = popupStackingOrder
         for token in orderedTokens {
             if let owner = popupOwnerByToken[token], owner != active {
@@ -2687,9 +2710,14 @@ final class WebViewManager: NSObject {
             }
         }
         for token in orderedTokens {
-            if popupOwnerByToken[token] == nil {
-                setPopupVisibility(token: token, hidden: false)
-            } else if popupOwnerByToken[token] == active {
+            if let owner = popupOwnerByToken[token] {
+                if owner == active {
+                    setPopupVisibility(
+                        token: token,
+                        hidden: userHiddenPopupTokens.contains(token)
+                    )
+                }
+            } else {
                 setPopupVisibility(token: token, hidden: false)
             }
         }
@@ -3107,6 +3135,7 @@ final class WebViewManager: NSObject {
         popupOwnerByToken.removeValue(forKey: token)
         popupWindowsByToken.removeValue(forKey: token)
         popupCreationOrder.removeValue(forKey: token)
+        userHiddenPopupTokens.remove(token)
         // Children close before their parent (the cleanup path closes the
         // subtree first), so this removes one band's last entry cleanly.
         popupStackingOrder.removeAll { $0 == token }
