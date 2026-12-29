@@ -2883,7 +2883,8 @@ final class WebViewManager: NSObject {
             parentWindow: openerWindow ?? overlayWindow,
             restoredFrame: validatedRestoredFrame(frame),
             startHidden: !shouldShow,
-            in: self
+            in: self,
+            restoreSnapshot: true
         ) else { return nil }
         if popup.isMinimized == true {
             popupWindow.setCollapsed(true, animated: false)

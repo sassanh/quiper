@@ -145,8 +145,10 @@ jobs:
         id: ghosttykit
         uses: actions/cache/restore@v4
         with:
-          path: Vendor/GhosttyKit.xcframework
-          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh') }}
+          path: |
+            Vendor/GhosttyKit.xcframework
+            Vendor/.GhosttyKit.xcframework.patch-sha256
+          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh', 'scripts/patches/ghostty-terminal-snapshot.patch') }}
 
       - name: Select Xcode 26.1.1
         if: startsWith(matrix.category, 'macos-')
@@ -180,8 +182,10 @@ jobs:
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
-          path: Vendor/GhosttyKit.xcframework
-          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh') }}
+          path: |
+            Vendor/GhosttyKit.xcframework
+            Vendor/.GhosttyKit.xcframework.patch-sha256
+          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh', 'scripts/patches/ghostty-terminal-snapshot.patch') }}
 
       - name: Verify test results
         run: ./scripts/verify-test-results.sh "${{ matrix.result_bundle }}" "${{ matrix.min_tests }}"
@@ -220,8 +224,10 @@ jobs:
       - name: Restore GhosttyKit
         uses: actions/cache/restore@v4
         with:
-          path: Vendor/GhosttyKit.xcframework
-          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh') }}
+          path: |
+            Vendor/GhosttyKit.xcframework
+            Vendor/.GhosttyKit.xcframework.patch-sha256
+          key: ghosttykit-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty.sh', 'scripts/patches/ghostty-terminal-snapshot.patch') }}
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:

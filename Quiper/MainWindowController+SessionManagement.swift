@@ -128,13 +128,16 @@ extension MainWindowController {
         let removedIDs = existingIDs.subtracting(incomingIDs)
         for id in removedIDs {
             activeIndicesByID.removeValue(forKey: id)
-            EngineTerminalManager.shared.destroySurfaces(for: id)
+            EngineTerminalManager.shared.destroySurfaces(for: id, preservingSnapshots: false)
         }
         for service in newServices {
             guard let previous = services.first(where: { $0.id == service.id }) else { continue }
             if previous.isEncrypted != service.isEncrypted
                 || previous.engineType != service.engineType {
-                EngineTerminalManager.shared.destroySurfaces(for: service.id)
+                EngineTerminalManager.shared.destroySurfaces(
+                    for: service.id,
+                    preservingSnapshots: false
+                )
             }
         }
 

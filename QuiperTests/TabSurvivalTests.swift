@@ -707,6 +707,114 @@ struct TabSurvivalTests {
         #expect(manager.terminalPopupWindow(for: orphanTab) != nil)
     }
 
+    @Test func persistSnapshots_KeepsExistingSnapshotWhenSurfaceIsGone() throws {
+        let service = Service(
+            name: "Terminal Engine",
+            url: "https://terminal.test",
+            focus_selector: "body",
+            restoreTerminalStateAfterRelaunch: true
+        )
+        let engineDirectory = EncryptedVolumeManager.shared.getMountPointURL(for: service.id)
+        let snapshotDirectory = engineDirectory.appendingPathComponent("terminal-snapshots", isDirectory: true)
+        let snapshotURL = snapshotDirectory.appendingPathComponent("0.snapshot")
+        defer { try? FileManager.default.removeItem(at: engineDirectory) }
+        try FileManager.default.createDirectory(at: snapshotDirectory, withIntermediateDirectories: true)
+        let payload = Data("existing scrollback".utf8)
+        try payload.write(to: snapshotURL)
+        let tab = TabIdentifier(serviceID: service.id, sessionIndex: 0)
+
+        // A save with no live surface (lock/teardown) must not prune the file.
+        EngineTerminalManager.shared.persistSnapshots(
+            for: [service],
+            openTerminalTabs: [tab]
+        )
+        #expect(try Data(contentsOf: snapshotURL) == payload)
+        EngineTerminalManager.shared.persistSnapshots(
+            for: [service],
+            openTerminalTabs: []
+        )
+        #expect(try Data(contentsOf: snapshotURL) == payload)
+
+        // Disabling restore is the intentional prune.
+        var disabled = service
+        disabled.restoreTerminalStateAfterRelaunch = false
+        EngineTerminalManager.shared.persistSnapshots(
+            for: [disabled],
+            openTerminalTabs: [tab]
+        )
+        #expect(!FileManager.default.fileExists(atPath: snapshotDirectory.path))
+    }
+
+    @Test func deleteSnapshots_RemovesEngineFilesWithoutSettingsEntry() throws {
+        let serviceID = UUID()
+        let engineDirectory = EncryptedVolumeManager.shared.getMountPointURL(for: serviceID)
+        let snapshotDirectory = engineDirectory.appendingPathComponent("terminal-snapshots", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: engineDirectory) }
+        try FileManager.default.createDirectory(at: snapshotDirectory, withIntermediateDirectories: true)
+        try Data("snapshot".utf8).write(to: snapshotDirectory.appendingPathComponent("0.snapshot"))
+
+        EngineTerminalManager.shared.deleteSnapshots(for: serviceID)
+
+        #expect(!FileManager.default.fileExists(atPath: snapshotDirectory.path))
+    }
+
+    @Test func saveTabsState_PreservesSecureTabStateDuringLockTeardown() throws {
+        let settings = Settings.shared
+        let originalServices = settings.services
+        let originalPolicy = settings.tabSurvivalPolicy
+        let originalState = settings.persistedTabState
+        let originalAutoCreate = settings.autoCreateSessionOnEmptyEngineActivation
+        let service = Service(
+            name: "Secure",
+            url: "https://secure.test",
+            focus_selector: "body",
+            isEncrypted: true
+        )
+        let engineDirectory = EncryptedVolumeManager.shared.getMountPointURL(for: service.id)
+        let secureStateURL = EncryptedVolumeManager.shared.tabStateURL(for: service.id)
+        let createdEngineDirectory = !FileManager.default.fileExists(atPath: engineDirectory.path)
+        defer {
+            settings.services = originalServices
+            settings.tabSurvivalPolicy = originalPolicy
+            settings.persistedTabState = originalState
+            settings.autoCreateSessionOnEmptyEngineActivation = originalAutoCreate
+            EncryptedVolumeManager.shared.markLocked(service.id)
+            try? FileManager.default.removeItem(at: secureStateURL)
+            if createdEngineDirectory {
+                try? FileManager.default.removeItem(at: engineDirectory)
+            }
+        }
+        try FileManager.default.createDirectory(at: engineDirectory, withIntermediateDirectories: true)
+        let secureState = SecureTabState(
+            activeIndex: 1,
+            openTabs: [1: "https://secure.test/saved"],
+            tabTitles: nil,
+            tabInputs: nil,
+            tabPromptHistories: nil,
+            tabPromptHistoryEnabledOverrides: nil,
+            popups: nil
+        )
+        SecureTabStateStore.save(secureState, to: secureStateURL)
+        EncryptedVolumeManager.shared.markUnlocked(service.id)
+        settings.tabSurvivalPolicy = .always
+        settings.autoCreateSessionOnEmptyEngineActivation = false
+        settings.persistedTabState = nil
+        settings.services = [service]
+
+        let controller = MainWindowController(services: [service])
+        defer { controller.window?.orderOut(nil) }
+        controller.showEmptyState()
+        #expect(controller.webViewManager?.getWebView(for: service, sessionIndex: 0) == nil)
+
+        controller.enginesPendingLock.insert(service.id)
+        controller.saveTabsState()
+        #expect(SecureTabStateStore.load(from: secureStateURL)?.openTabs[1] == "https://secure.test/saved")
+
+        controller.enginesPendingLock.remove(service.id)
+        controller.saveTabsState()
+        #expect(SecureTabStateStore.load(from: secureStateURL) == nil)
+    }
+
     @Test func restorePopups_SkipsTerminalEntriesWithoutLiveOwningSession() {
         let service = Service(name: "Alpha", url: "https://alpha.test", focus_selector: "body")
         // Skip is decided from this manager's live webviews. A keyable

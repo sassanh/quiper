@@ -952,7 +952,7 @@ struct ServicesSettingsView: View {
         }
         
         removedServices.forEach { service in
-            EngineTerminalManager.shared.destroySurfaces(for: service.id)
+            EngineTerminalManager.shared.destroySurfaces(for: service.id, preservingSnapshots: false)
             ActionScriptStorage.deleteScripts(for: service.id)
             CustomCSSStorage.deleteCSS(for: service.id)
             FocusSelectorStorage.deleteSelector(for: service.id)
@@ -3031,6 +3031,9 @@ struct ServiceDetailView: View {
         return Button {
             guard service.restoreTerminalStateAfterRelaunch != isEnabled else { return }
             service.restoreTerminalStateAfterRelaunch = isEnabled
+            if !isEnabled {
+                EngineTerminalManager.shared.deleteSnapshots(for: service.id)
+            }
             settings.saveSettings()
             appController?.reloadServices()
         } label: {

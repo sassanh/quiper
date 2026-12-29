@@ -12,11 +12,8 @@ GHOSTTY_DIRECTORY="${CACHE_ROOT}/ghostty-${GHOSTTY_TAG}"
 ZIG_GLOBAL_CACHE_DIRECTORY="${CACHE_ROOT}/zig-global-cache"
 VENDOR_DIRECTORY="${REPOSITORY_ROOT}/Vendor"
 XCFRAMEWORK_DESTINATION="${VENDOR_DIRECTORY}/GhosttyKit.xcframework"
-
-if [ -d "$XCFRAMEWORK_DESTINATION" ]; then
-	echo "Using existing ${XCFRAMEWORK_DESTINATION}"
-	exit 0
-fi
+XCFRAMEWORK_PATCH_STAMP="${VENDOR_DIRECTORY}/.GhosttyKit.xcframework.patch-sha256"
+PATCH_FILE="${REPOSITORY_ROOT}/scripts/patches/ghostty-terminal-snapshot.patch"
 
 case "$(uname -m)" in
 arm64)
@@ -38,8 +35,6 @@ ZIG_TARBALL_PATH="${CACHE_ROOT}/${ZIG_TARBALL_NAME}.tar.xz"
 ZIG_DOWNLOAD_URL="https://ziglang.org/download/${ZIG_VERSION}/${ZIG_TARBALL_NAME}.tar.xz"
 ZIG_BINARY="${TOOLCHAIN_ROOT}/${ZIG_TARBALL_NAME}/zig"
 
-mkdir -p "$CACHE_ROOT" "$TOOLCHAIN_ROOT" "$ZIG_GLOBAL_CACHE_DIRECTORY"
-
 verify_checksum() {
 	local path="$1"
 	local expected="$2"
@@ -47,6 +42,35 @@ verify_checksum() {
 	actual="$(shasum -a 256 "$path" | awk '{print $1}')"
 	[ "$actual" = "$expected" ]
 }
+
+if [ ! -d "${GHOSTTY_DIRECTORY}/.git" ]; then
+	echo "Cloning Ghostty ${GHOSTTY_TAG}..."
+	git clone --branch "$GHOSTTY_TAG" --depth 1 https://github.com/ghostty-org/ghostty.git "$GHOSTTY_DIRECTORY"
+fi
+
+if ! git -C "$GHOSTTY_DIRECTORY" rev-parse --verify --quiet "refs/tags/${GHOSTTY_TAG}" >/dev/null; then
+	git -C "$GHOSTTY_DIRECTORY" fetch --depth 1 origin "refs/tags/${GHOSTTY_TAG}:refs/tags/${GHOSTTY_TAG}"
+fi
+
+if [ "$(git -C "$GHOSTTY_DIRECTORY" rev-parse HEAD)" != "$(git -C "$GHOSTTY_DIRECTORY" rev-parse "refs/tags/${GHOSTTY_TAG}^{commit}")" ]; then
+	git -C "$GHOSTTY_DIRECTORY" checkout --detach "$GHOSTTY_TAG"
+fi
+
+if ! git -C "$GHOSTTY_DIRECTORY" apply --reverse --check "$PATCH_FILE" >/dev/null 2>&1; then
+	if ! git -C "$GHOSTTY_DIRECTORY" apply --check "$PATCH_FILE"; then
+		echo "Ghostty patch does not apply to ${GHOSTTY_DIRECTORY}" >&2
+		exit 1
+	fi
+	git -C "$GHOSTTY_DIRECTORY" apply "$PATCH_FILE"
+fi
+
+PATCH_SHA256="$(shasum -a 256 "$PATCH_FILE" | awk '{print $1}')"
+if [ -d "$XCFRAMEWORK_DESTINATION" ] && [ -f "$XCFRAMEWORK_PATCH_STAMP" ] && [ "$(cat "$XCFRAMEWORK_PATCH_STAMP")" = "$PATCH_SHA256" ]; then
+	echo "Using existing ${XCFRAMEWORK_DESTINATION}"
+	exit 0
+fi
+
+mkdir -p "$CACHE_ROOT" "$TOOLCHAIN_ROOT" "$ZIG_GLOBAL_CACHE_DIRECTORY"
 
 if [ ! -x "$ZIG_BINARY" ]; then
 	if [ ! -f "$ZIG_TARBALL_PATH" ] || ! verify_checksum "$ZIG_TARBALL_PATH" "$ZIG_SHA256"; then
@@ -66,19 +90,6 @@ fi
 if [ ! -x "$ZIG_BINARY" ]; then
 	echo "Zig binary missing at ${ZIG_BINARY}" >&2
 	exit 1
-fi
-
-if [ ! -d "${GHOSTTY_DIRECTORY}/.git" ]; then
-	echo "Cloning Ghostty ${GHOSTTY_TAG}..."
-	git clone --branch "$GHOSTTY_TAG" --depth 1 https://github.com/ghostty-org/ghostty.git "$GHOSTTY_DIRECTORY"
-fi
-
-if ! git -C "$GHOSTTY_DIRECTORY" rev-parse --verify --quiet "refs/tags/${GHOSTTY_TAG}" >/dev/null; then
-	git -C "$GHOSTTY_DIRECTORY" fetch --depth 1 origin "refs/tags/${GHOSTTY_TAG}:refs/tags/${GHOSTTY_TAG}"
-fi
-
-if [ "$(git -C "$GHOSTTY_DIRECTORY" rev-parse HEAD)" != "$(git -C "$GHOSTTY_DIRECTORY" rev-parse "refs/tags/${GHOSTTY_TAG}^{commit}")" ]; then
-	git -C "$GHOSTTY_DIRECTORY" checkout --detach "$GHOSTTY_TAG"
 fi
 
 echo "Building Ghostty ${GHOSTTY_TAG} with Zig ${ZIG_VERSION}..."
@@ -119,5 +130,6 @@ if [ -e "$XCFRAMEWORK_DESTINATION" ]; then
 fi
 mv "$STAGED_XCFRAMEWORK" "$XCFRAMEWORK_DESTINATION"
 rm -rf "$PREVIOUS_XCFRAMEWORK"
+printf '%s\n' "$PATCH_SHA256" > "$XCFRAMEWORK_PATCH_STAMP"
 
 echo "Installed ${XCFRAMEWORK_DESTINATION}"

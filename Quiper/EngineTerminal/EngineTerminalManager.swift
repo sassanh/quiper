@@ -59,6 +59,7 @@ final class EngineTerminalManager {
     private var titles: [TabIdentifier: String] = [:]
     private var searchStates: [TabIdentifier: TerminalSearchState] = [:]
     private var pendingClipboardRequests: [UUID: PendingClipboardRequest] = [:]
+    private var tabsPreservingSnapshots: Set<TabIdentifier> = []
 
     private init() {}
 
@@ -119,12 +120,16 @@ final class EngineTerminalManager {
         parentWindow: NSWindow,
         restoredFrame: NSRect?,
         startHidden: Bool,
-        in webViewManager: WebViewManager
+        in webViewManager: WebViewManager,
+        restoreSnapshot: Bool = false
     ) -> PopupWindow? {
         if surfaces[tab] != nil {
             return webViewManager.terminalPopupWindow(for: tab)
         }
 
+        let snapshot = restoreSnapshot
+            ? terminalSnapshot(for: tab, service: service)
+            : nil
         let popupWindow = webViewManager.makeTerminalPopupWindow(
             parentWindow: parentWindow,
             restoredFrame: restoredFrame
@@ -134,7 +139,8 @@ final class EngineTerminalManager {
             for: service,
             tab: tab,
             frame: popupWindow.webContentFrame,
-            scale: popupWindow.backingScaleFactor > 0 ? popupWindow.backingScaleFactor : fallbackScale
+            scale: popupWindow.backingScaleFactor > 0 ? popupWindow.backingScaleFactor : fallbackScale,
+            snapshot: snapshot
         ) else {
             popupWindow.close()
             return nil
@@ -155,14 +161,21 @@ final class EngineTerminalManager {
     /// Closes one terminal window, destroying only that terminal and leaving
     /// its owning webview session untouched.
     func closeTerminalWindow(for tab: TabIdentifier) {
-        destroySurface(for: tab)
+        destroySurface(for: tab, preserveSnapshot: false)
     }
 
     /// Destroys one terminal surface. Called when its popup window closes,
     /// on the main actor before an encrypted volume is unmounted, or at app
     /// quit. Idempotent.
     func destroySurface(for tab: TabIdentifier) {
+        destroySurface(for: tab, preserveSnapshot: false)
+    }
+
+    private func destroySurface(for tab: TabIdentifier, preserveSnapshot: Bool) {
         guard let view = surfaces[tab] else { return }
+        if preserveSnapshot {
+            tabsPreservingSnapshots.insert(tab)
+        }
 
         // A surface hosted by a live terminal window is torn down through
         // that window's close path: closing runs `PopupWindow.cleanup()`,
@@ -176,6 +189,7 @@ final class EngineTerminalManager {
             guard surfaces[tab] === view else { return }
         }
 
+        let shouldPreserve = tabsPreservingSnapshots.remove(tab) != nil
         surfaces.removeValue(forKey: tab)
         _ = view.endSearch()
         cancelClipboardRequests(for: tab)
@@ -183,19 +197,22 @@ final class EngineTerminalManager {
         titles.removeValue(forKey: tab)
         view.removeFromSuperview()
         view.destroySurface()
-    }
-
-    /// Closes every terminal window belonging to one engine.
-    func destroySurfaces(for serviceID: UUID) {
-        let tabs = surfaces.keys.filter { $0.serviceID == serviceID }
-        for tab in tabs {
-            closeTerminalWindow(for: tab)
+        if !shouldPreserve {
+            deleteSnapshot(for: tab)
         }
     }
 
-    func destroyAllSurfaces() {
+    /// Closes every terminal window belonging to one engine.
+    func destroySurfaces(for serviceID: UUID, preservingSnapshots: Bool) {
+        let tabs = surfaces.keys.filter { $0.serviceID == serviceID }
+        for tab in tabs {
+            destroySurface(for: tab, preserveSnapshot: preservingSnapshots)
+        }
+    }
+
+    func destroyAllSurfaces(preservingSnapshots: Bool) {
         for tab in Array(surfaces.keys) {
-            closeTerminalWindow(for: tab)
+            destroySurface(for: tab, preserveSnapshot: preservingSnapshots)
         }
     }
 
@@ -205,7 +222,8 @@ final class EngineTerminalManager {
         for service: Service,
         tab: TabIdentifier,
         frame: NSRect,
-        scale: CGFloat
+        scale: CGFloat,
+        snapshot: Data?
     ) -> EngineTerminalView? {
         guard ensureRuntime() else { return nil }
 
@@ -245,7 +263,8 @@ final class EngineTerminalManager {
             for: view,
             command: command,
             workingDirectory: layout.homeURL.path,
-            scale: scale
+            scale: scale,
+            snapshot: snapshot
         ) else {
             NSLog("[Quiper] Terminal: ghostty_surface_new failed for %@", service.name)
             NSSound.beep()
@@ -307,7 +326,8 @@ final class EngineTerminalManager {
         for view: EngineTerminalView,
         command: String,
         workingDirectory: String,
-        scale: CGFloat
+        scale: CGFloat,
+        snapshot: Data?
     ) -> ghostty_surface_t? {
         guard let app else { return nil }
 
@@ -325,9 +345,97 @@ final class EngineTerminalManager {
             surfaceConfig.working_directory = workingDirectoryPointer
             return command.withCString { commandPointer in
                 surfaceConfig.command = commandPointer
+                if let snapshot {
+                    return snapshot.withUnsafeBytes { bytes in
+                        surfaceConfig.snapshot = bytes.bindMemory(to: UInt8.self).baseAddress
+                        surfaceConfig.snapshot_len = bytes.count
+                        return ghostty_surface_new(app, &surfaceConfig)
+                    }
+                }
                 return ghostty_surface_new(app, &surfaceConfig)
             }
         }
+    }
+
+    // MARK: - Snapshot persistence
+
+    private func terminalSnapshotsDirectoryURL(for serviceID: UUID) -> URL {
+        EncryptedVolumeManager.shared.getMountPointURL(for: serviceID)
+            .appendingPathComponent("terminal-snapshots", isDirectory: true)
+    }
+
+    private func terminalSnapshotsDirectoryURL(for service: Service) -> URL? {
+        if service.isEncrypted && !EncryptedVolumeManager.shared.isUnlocked(for: service.id) {
+            return nil
+        }
+        return terminalSnapshotsDirectoryURL(for: service.id)
+    }
+
+    private func terminalSnapshot(
+        for tab: TabIdentifier,
+        service: Service
+    ) -> Data? {
+        guard service.restoreTerminalStateAfterRelaunch,
+              let directory = terminalSnapshotsDirectoryURL(for: service) else {
+            return nil
+        }
+        let url = directory.appendingPathComponent(
+            "\(tab.sessionIndex).snapshot",
+            isDirectory: false
+        )
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        return data
+    }
+
+    /// Writes snapshots for the currently open terminals of engines that
+    /// restore terminal state. Existing snapshots stay on disk when a
+    /// surface is gone or encoding fails; disabling restore removes them.
+    func persistSnapshots(
+        for services: [Service],
+        openTerminalTabs: Set<TabIdentifier>
+    ) {
+        let fileManager = FileManager.default
+        for service in services {
+            guard let directory = terminalSnapshotsDirectoryURL(for: service) else { continue }
+            guard service.restoreTerminalStateAfterRelaunch else {
+                try? fileManager.removeItem(at: directory)
+                continue
+            }
+            let tabs = openTerminalTabs.filter { $0.serviceID == service.id }
+            guard !tabs.isEmpty else { continue }
+            do {
+                try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+                for tab in tabs {
+                    guard let data = surfaces[tab]?.encodeSnapshot(),
+                          !data.isEmpty else { continue }
+                    try data.write(
+                        to: directory.appendingPathComponent(
+                            "\(tab.sessionIndex).snapshot",
+                            isDirectory: false
+                        ),
+                        options: .atomic
+                    )
+                }
+            } catch {
+                NSLog("[Quiper] Terminal: could not persist snapshot: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    func persistSnapshotsBeforeTeardown(for serviceID: UUID) {
+        guard let service = Settings.shared.services.first(where: { $0.id == serviceID }) else { return }
+        let tabs = Set(surfaces.keys.filter { $0.serviceID == serviceID })
+        persistSnapshots(for: [service], openTerminalTabs: tabs)
+    }
+
+    func deleteSnapshots(for serviceID: UUID) {
+        try? FileManager.default.removeItem(at: terminalSnapshotsDirectoryURL(for: serviceID))
+    }
+
+    private func deleteSnapshot(for tab: TabIdentifier) {
+        let url = terminalSnapshotsDirectoryURL(for: tab.serviceID)
+            .appendingPathComponent("\(tab.sessionIndex).snapshot", isDirectory: false)
+        try? FileManager.default.removeItem(at: url)
     }
 
     // MARK: - Runtime

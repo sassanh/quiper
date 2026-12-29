@@ -21,22 +21,25 @@ extension MainWindowController {
     func requestCloseTabs(_ tabs: [TabIdentifier], reason: TabCloseReason) async -> Bool {
         let liveTabs = tabs.filter { isLiveSession(for: $0) }
         guard !liveTabs.isEmpty else { return true }
+        guard await confirmClosingTabs(liveTabs, reason: reason) else { return false }
+        commitClosingTabs(liveTabs)
+        return true
+    }
+
+    /// Runs the unsaved-changes probe and prompt without destroying tabs.
+    /// Engine locks use this before capturing restore state and tearing down.
+    func confirmClosingTabs(_ tabs: [TabIdentifier], reason: TabCloseReason) async -> Bool {
+        let liveTabs = tabs.filter { isLiveSession(for: $0) }
+        guard !liveTabs.isEmpty else { return true }
         let blocking = await webViewManager.tabsRequiringConfirmation(liveTabs)
-        guard !blocking.isEmpty else {
-            commitClosingTabs(liveTabs)
-            return true
-        }
-        let confirmed = await confirmUnload(tabs: blocking, reason: reason)
-        if confirmed {
-            commitClosingTabs(liveTabs)
-        }
-        return confirmed
+        guard !blocking.isEmpty else { return true }
+        return await confirmUnload(tabs: blocking, reason: reason)
     }
 
     /// Single commit implementation behind the gate: history bookkeeping,
     /// observer cleanup, and webview teardown for exactly these tabs.
     /// Callers handle reselection and empty state afterwards.
-    func commitClosingTabs(_ tabs: [TabIdentifier]) {
+    func commitClosingTabs(_ tabs: [TabIdentifier], persist: Bool = true) {
         guard !tabs.isEmpty else { return }
         for tab in tabs {
             tabHistory.removeAll { $0 == tab }
@@ -46,7 +49,9 @@ extension MainWindowController {
             tabPreviews.removeValue(forKey: tab)
             removeTabWithoutSaving(for: tab.serviceID, sessionIndex: tab.sessionIndex)
         }
-        saveTabsState()
+        if persist {
+            saveTabsState()
+        }
     }
 
     /// Presents the shared unsaved-changes dialog for already-probed tabs.

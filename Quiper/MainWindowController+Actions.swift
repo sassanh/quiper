@@ -474,24 +474,25 @@ extension MainWindowController {
         Task {
             let tabs = self.liveSessionIndices(for: service)
                 .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
-            guard await self.requestCloseTabs(tabs, reason: .lockService(serviceName: service.name)) else { return }
+            guard await self.confirmClosingTabs(tabs, reason: .lockService(serviceName: service.name)) else { return }
 
-            self.prepareForLockingEncryptedService(service)
-            EngineTerminalManager.shared.destroySurfaces(for: service.id)
-            self.webViewManager.tearDownAllWebViews(for: service)
-
+            self.beginLockingEncryptedService(service)
             self.updateSessionSelector()
 
             Task {
                 do {
                     try await EncryptedVolumeManager.shared.unmountVolume(for: service.id)
                     await MainActor.run {
+                        self.finishLockingEncryptedService(service)
                         self.updateActiveWebview(focusWebView: true, forceCreate: true)
                         self.updateSessionSelector()
                         self.refreshServiceSegments()
                         self.layoutSelectors()
                     }
                 } catch {
+                    await MainActor.run {
+                        self.finishLockingEncryptedService(service)
+                    }
                     NSLog("[MainWindowController] Manual lock unmount failed: %@", error.localizedDescription)
                 }
             }
@@ -540,15 +541,14 @@ extension MainWindowController {
                     self.liveSessionIndices(for: service)
                         .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
                 }
-                guard await self.requestCloseTabs(tabs, reason: .lockAllServices) else { return }
+                guard await self.confirmClosingTabs(tabs, reason: .lockAllServices) else { return }
                 for service in mountedServices {
-                    self.prepareForLockingEncryptedService(service)
-                    EngineTerminalManager.shared.destroySurfaces(for: service.id)
-                    self.webViewManager.tearDownAllWebViews(for: service)
+                    self.beginLockingEncryptedService(service)
                     Task {
                         try? await EncryptedVolumeManager.shared.unmountVolume(for: service.id)
-                        if self.currentService()?.id == service.id {
-                            await MainActor.run {
+                        await MainActor.run {
+                            self.finishLockingEncryptedService(service)
+                            if self.currentService()?.id == service.id {
                                 self.updateActiveWebview(focusWebView: true, forceCreate: true)
                                 self.updateSessionSelector()
                                 self.layoutSelectors()
@@ -738,6 +738,22 @@ extension MainWindowController {
         performCustomAction(action)
     }
 
+    /// Captures the live engine's restore state, then tears its tabs down
+    /// without letting teardown saves erase the secure tab/snapshot state.
+    private func beginLockingEncryptedService(_ service: Service) {
+        let liveTabs = liveSessionIndices(for: service)
+            .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
+        saveTabsState()
+        enginesPendingLock.insert(service.id)
+        prepareForLockingEncryptedService(service)
+        EngineTerminalManager.shared.destroySurfaces(for: service.id, preservingSnapshots: true)
+        commitClosingTabs(liveTabs, persist: false)
+    }
+
+    private func finishLockingEncryptedService(_ service: Service) {
+        enginesPendingLock.remove(service.id)
+    }
+
     func handleSwitchAway(from service: Service) {
         guard service.isEncrypted && service.lockOnSwitchAway else { return }
 
@@ -748,16 +764,15 @@ extension MainWindowController {
         Task {
             let tabs = self.liveSessionIndices(for: service)
                 .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
-            guard await self.requestCloseTabs(tabs, reason: .switchService(serviceName: service.name)) else {
+            guard await self.confirmClosingTabs(tabs, reason: .switchService(serviceName: service.name)) else {
                 self.refreshServiceSegments()
                 return
             }
-            self.prepareForLockingEncryptedService(service)
-            EngineTerminalManager.shared.destroySurfaces(for: service.id)
-            self.webViewManager.tearDownAllWebViews(for: service)
+            self.beginLockingEncryptedService(service)
             Task {
                 try? await EncryptedVolumeManager.shared.unmountVolume(for: service.id)
                 await MainActor.run {
+                    self.finishLockingEncryptedService(service)
                     // The switch already moved on, but the user may have
                     // switched back while the dialog was up: recreate the
                     // view instead of stranding torn-down tabs on screen.
@@ -816,18 +831,17 @@ extension MainWindowController {
                     Task {
                         let tabs = self.liveSessionIndices(for: service)
                             .map { TabIdentifier(serviceID: service.id, sessionIndex: $0) }
-                        guard await self.requestCloseTabs(tabs, reason: .autoLock) else {
+                        guard await self.confirmClosingTabs(tabs, reason: .autoLock) else {
                             // Staying snoozes the timer so the dialog does not
                             // re-fire on every tick while the user decides.
                             self.lastActivityTime = Date()
                             return
                         }
-                        self.prepareForLockingEncryptedService(service)
-                        EngineTerminalManager.shared.destroySurfaces(for: service.id)
-                        self.webViewManager.tearDownAllWebViews(for: service)
+                        self.beginLockingEncryptedService(service)
                         Task {
                             try? await EncryptedVolumeManager.shared.unmountVolume(for: service.id)
                             await MainActor.run {
+                                self.finishLockingEncryptedService(service)
                                 if self.currentService()?.id == service.id {
                                     self.updateActiveWebview(focusWebView: false)
                                 }

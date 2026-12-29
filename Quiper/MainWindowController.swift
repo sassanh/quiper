@@ -183,6 +183,10 @@ nonisolated enum SecureTabStateStore {
 
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
+    /// Engines whose lock teardown is in flight. Tab-state saves made
+    /// during teardown must not rewrite or clear their secure restore state.
+    var enginesPendingLock: Set<UUID> = []
+
     static let jsTools: [String: String] = [
         "waitFor": """
         function waitFor(check, timeoutMs = 1000) {
@@ -1225,6 +1229,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             var allPromptHistories = manager.getOpenSessionsPromptHistories()
             var allPromptHistoryOverrides = manager.getOpenSessionsPromptHistoryOverrides()
             var allPopups = manager.getPopupSnapshotState()
+            EngineTerminalManager.shared.persistSnapshots(
+                for: services,
+                openTerminalTabs: Set(allPopups.filter { $0.isTerminal == true }.map(\.owner))
+            )
             
             // Filter out services with preservePrompt disabled
             for svc in services {
@@ -1250,7 +1258,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 // Only save to secure storage if it's currently unlocked and
                 // the engine owns any persisted session state.
                 let isUnlocked = EncryptedVolumeManager.shared.isUnlocked(for: svc.id)
-                if hasSecureState, isUnlocked {
+                let isLocking = enginesPendingLock.contains(svc.id)
+                if hasSecureState, isUnlocked, !isLocking {
                     let activeIdx = activeIndicesByID[svc.id] ?? 0
                     let secureState = SecureTabState(
                         activeIndex: activeIdx,
@@ -1265,7 +1274,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         secureState,
                         to: EncryptedVolumeManager.shared.tabStateURL(for: svc.id)
                     )
-                } else if !hasSecureState, isUnlocked {
+                } else if !hasSecureState, isUnlocked, !isLocking {
                     // The last session of an unlocked engine was closed: drop
                     // the secure snapshot so the next unlock cannot resurrect it.
                     SecureTabStateStore.clear(

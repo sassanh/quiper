@@ -29,7 +29,7 @@ struct EngineTerminalSessionTests {
         // idempotent and never invents terminal state.
         manager.destroySurface(for: tab)
         manager.destroySurface(for: tab)
-        manager.destroySurfaces(for: serviceID)
+        manager.destroySurfaces(for: serviceID, preservingSnapshots: false)
         #expect(manager.surfaceView(for: tab) == nil)
         #expect(manager.surfaceView(for: siblingTab) == nil)
         #expect(manager.searchState(for: tab) == nil)

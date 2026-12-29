@@ -93,6 +93,16 @@ final class EngineTerminalView: NSView, NSTextInputClient {
         ghostty_surface_free(surface)
     }
 
+    /// Captures the complete terminal state as a binary snapshot.
+    func encodeSnapshot() -> Data? {
+        guard let surface else { return nil }
+        var snapshot = ghostty_surface_snapshot_s()
+        guard ghostty_surface_encode_snapshot(surface, &snapshot),
+              let data = snapshot.data else { return nil }
+        defer { ghostty_surface_free_snapshot(&snapshot) }
+        return Data(bytes: data, count: snapshot.len)
+    }
+
     // MARK: - Geometry
 
     override func layout() {

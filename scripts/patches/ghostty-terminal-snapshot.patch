@@ -1,0 +1,404 @@
+diff --git a/include/ghostty.h b/include/ghostty.h
+index 9a12b9c..5ad8adc 100644
+--- a/include/ghostty.h
++++ b/include/ghostty.h
+@@ -455,6 +455,11 @@ typedef struct {
+   uintptr_t text_len;
+ } ghostty_text_s;
+ 
++typedef struct {
++  uint8_t* data;
++  size_t len;
++} ghostty_surface_snapshot_s;
++
+ typedef enum {
+   GHOSTTY_POINT_ACTIVE,
+   GHOSTTY_POINT_VIEWPORT,
+@@ -518,6 +523,8 @@ typedef struct {
+   const char* initial_input;
+   bool wait_after_command;
+   ghostty_surface_context_e context;
++  const uint8_t* snapshot;
++  size_t snapshot_len;
+ } ghostty_surface_config_s;
+ 
+ typedef struct {
+@@ -1240,6 +1247,9 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
+                                               ghostty_selection_s,
+                                               ghostty_text_s*);
+ GHOSTTY_API void ghostty_surface_free_text(ghostty_surface_t, ghostty_text_s*);
++GHOSTTY_API bool ghostty_surface_encode_snapshot(ghostty_surface_t,
++                                                 ghostty_surface_snapshot_s*);
++GHOSTTY_API void ghostty_surface_free_snapshot(ghostty_surface_snapshot_s*);
+ 
+ #ifdef __APPLE__
+ GHOSTTY_API void ghostty_surface_set_display_id(ghostty_surface_t, uint32_t);
+diff --git a/src/Surface.zig b/src/Surface.zig
+index 369bb23..cf0ba28 100644
+--- a/src/Surface.zig
++++ b/src/Surface.zig
+@@ -481,6 +481,7 @@ pub fn init(
+     app: *App,
+     rt_app: *apprt.runtime.App,
+     rt_surface: *apprt.runtime.Surface,
++    snapshot: ?[]const u8,
+ ) !void {
+     // Apply our conditional state. If we fail to apply the conditional state
+     // then we log and attempt to move forward with the old config.
+@@ -718,6 +719,7 @@ pub fn init(
+             .renderer_wakeup = render_thread.wakeup,
+             .renderer_mailbox = render_thread.mailbox,
+             .surface_mailbox = .{ .surface = self, .app = app_mailbox },
++            .snapshot = snapshot,
+         });
+     }
+     // Outside the block, IO has now taken ownership of our temporary state
+diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
+index 697f0a7..14e0f36 100644
+--- a/src/apprt/embedded.zig
++++ b/src/apprt/embedded.zig
+@@ -16,6 +16,7 @@ const input = @import("../input.zig");
+ const internal_os = @import("../os/main.zig");
+ const renderer = @import("../renderer.zig");
+ const terminal = @import("../terminal/main.zig");
++const snapshotpkg = @import("../terminal/snapshot/main.zig");
+ const CoreApp = @import("../App.zig");
+ const CoreInspector = @import("../inspector/main.zig").Inspector;
+ const CoreSurface = @import("../Surface.zig");
+@@ -499,6 +500,10 @@ pub const Surface = struct {
+ 
+         /// Context for the new surface
+         context: apprt.surface.NewSurfaceContext = .window,
++
++        /// Terminal snapshot bytes to settle into history on startup.
++        snapshot: ?[*]const u8 = null,
++        snapshot_len: usize = 0,
+     };
+ 
+     pub fn init(self: *Surface, app: *App, opts: Options) !void {
+@@ -614,12 +619,17 @@ pub const Surface = struct {
+ 
+         // Initialize our surface right away. We're given a view that is
+         // ready to use.
++        const snapshot: ?[]const u8 = if (opts.snapshot) |ptr|
++            ptr[0..opts.snapshot_len]
++        else
++            null;
+         try self.core_surface.init(
+             app.core_app.alloc,
+             &config,
+             app.core_app,
+             app,
+             self,
++            snapshot,
+         );
+         errdefer self.core_surface.deinit();
+ 
+@@ -1610,6 +1620,19 @@ pub const CAPI = struct {
+         }
+     };
+ 
++    // ghostty_surface_snapshot_s
++    const Snapshot = extern struct {
++        data: ?[*]u8 = null,
++        len: usize = 0,
++
++        pub fn deinit(self: *Snapshot) void {
++            if (self.data) |ptr| {
++                global.alloc().free(ptr[0..self.len]);
++            }
++            self.* = .{};
++        }
++    };
++
+     // ghostty_point_s
+     const Point = extern struct {
+         tag: Tag,
+@@ -1980,6 +2003,46 @@ pub const CAPI = struct {
+         ptr.deinit();
+     }
+ 
++    /// Encode the complete terminal state of this surface as a binary
++    /// snapshot. The returned buffer is owned by the caller and must be
++    /// released with ghostty_surface_free_snapshot.
++    export fn ghostty_surface_encode_snapshot(
++        surface: *Surface,
++        out: *Snapshot,
++    ) bool {
++        out.* = .{};
++        const core = &surface.core_surface;
++        core.renderer_state.mutex.lockUncancelable(global.io());
++        defer core.renderer_state.mutex.unlock(global.io());
++
++        var writer: std.Io.Writer.Allocating = .init(global.alloc());
++        defer writer.deinit();
++        snapshotpkg.encode(
++            global.alloc(),
++            &writer.writer,
++            &core.io.terminal,
++            .{ .continuation = .ground },
++        ) catch |err| {
++            log.warn("error encoding terminal snapshot err={}", .{err});
++            return false;
++        };
++        const bytes = writer.toOwnedSlice() catch |err| {
++            log.warn("error allocating terminal snapshot err={}", .{err});
++            return false;
++        };
++        if (bytes.len == 0) {
++            global.alloc().free(bytes);
++            return false;
++        }
++        out.* = .{ .data = bytes.ptr, .len = bytes.len };
++        return true;
++    }
++
++    /// Release a snapshot returned by ghostty_surface_encode_snapshot.
++    export fn ghostty_surface_free_snapshot(snapshot: *Snapshot) void {
++        snapshot.deinit();
++    }
++
+     /// Tell the surface that it needs to schedule a render
+     export fn ghostty_surface_refresh(surface: *Surface) void {
+         surface.refresh();
+diff --git a/src/termio/Options.zig b/src/termio/Options.zig
+index a6bf8c4..e0f1f47 100644
+--- a/src/termio/Options.zig
++++ b/src/termio/Options.zig
+@@ -39,3 +39,7 @@ renderer_mailbox: *renderer.Thread.Mailbox,
+ 
+ /// The mailbox for sending the surface messages.
+ surface_mailbox: apprt.surface.Mailbox,
++
++/// Optional terminal snapshot bytes to restore into history before the
++/// fresh shell starts.
++snapshot: ?[]const u8 = null,
+diff --git a/src/termio/Termio.zig b/src/termio/Termio.zig
+index 49bd6e0..bd43eb4 100644
+--- a/src/termio/Termio.zig
++++ b/src/termio/Termio.zig
+@@ -13,6 +13,7 @@ const posix = std.posix;
+ const termio = @import("../termio.zig");
+ const StreamHandler = @import("stream_handler.zig").StreamHandler;
+ const terminalpkg = @import("../terminal/main.zig");
++const snapshotpkg = @import("../terminal/snapshot/main.zig");
+ const global = @import("../global.zig");
+ const xev = global.xev;
+ const renderer = @import("../renderer.zig");
+@@ -247,6 +248,163 @@ pub const DerivedConfig = struct {
+     }
+ };
+ 
++fn initFreshTerminal(
++    alloc: Allocator,
++    opts: termio.Options,
++    default_modes: terminalpkg.ModePacked,
++) !terminalpkg.Terminal {
++    const grid_size = opts.size.grid();
++    var term = try terminalpkg.Terminal.init(global.io(), alloc, .{
++        .cols = grid_size.columns,
++        .rows = grid_size.rows,
++        .max_scrollback_bytes = opts.full_config.@"scrollback-limit-bytes".optional(),
++        .max_scrollback_lines = opts.full_config.@"scrollback-limit-lines".optional(),
++        .default_modes = default_modes,
++        .default_cursor_style = opts.config.cursor_style,
++        .default_cursor_blink = opts.config.cursor_blink,
++        .default_xt_checksum = opts.config.xt_checksum_extension,
++        .colors = .{
++            .background = .init(opts.config.background.toTerminalRGB()),
++            .foreground = .init(opts.config.foreground.toTerminalRGB()),
++            .cursor = cursor: {
++                const color = opts.config.cursor_color orelse break :cursor .unset;
++                const rgb = color.toTerminalRGB() orelse break :cursor .unset;
++                break :cursor .init(rgb);
++            },
++            .palette = .default,
++        },
++        .kitty_image_storage_limit = opts.config.image_storage_limit,
++        .kitty_image_loading_limits = .allWithTempDir(global.tmpDirPath()),
++    });
++    errdefer term.deinit(alloc);
++
++    // The default palette may be an allocator-owned copy, so it is set
++    // once the terminal owns its memory and can release it on deinit.
++    try term.colors.palette.changeDefault(alloc, opts.config.palette);
++    return term;
++}
++
++/// Restore a saved snapshot as settled scrollback above a clean active
++/// area for a fresh shell. Live state from the dead process (alternate
++/// screen, modes, parser continuation, colors) is discarded.
++fn initRestoredTerminal(
++    alloc: Allocator,
++    opts: termio.Options,
++    default_modes: terminalpkg.ModePacked,
++    bytes: []const u8,
++) !terminalpkg.Terminal {
++    var reader: std.Io.Reader = .fixed(bytes);
++    var decoded = try snapshotpkg.decode(alloc, global.io(), &reader, .{
++        .max_continuation_bytes = 0,
++        .compress_history = false,
++        .kitty_image_storage_limit = opts.config.image_storage_limit,
++    });
++    errdefer decoded.deinit(alloc);
++
++    var term = decoded.toOwned();
++    errdefer term.deinit(alloc);
++    decoded.deinit(alloc);
++
++    // Only the primary screen's history and content survive. The old
++    // alternate screen and its program state belong to a dead process.
++    term.screens.switchTo(.primary);
++    term.screens.remove(alloc, .alternate);
++
++    // Adopt the configured geometry and scrollback limits before settling
++    // the restored active rows into history.
++    const grid_size = opts.size.grid();
++    try term.resize(alloc, .{
++        .cols = grid_size.columns,
++        .rows = grid_size.rows,
++        .cell_size_px = .{
++            .width = opts.size.cell.width,
++            .height = opts.size.cell.height,
++        },
++    });
++    term.setScrollbackMaxBytes(opts.full_config.@"scrollback-limit-bytes".optional());
++    term.setScrollbackMaxLines(opts.full_config.@"scrollback-limit-lines".optional());
++
++    // Settle restored active content into scrollback above a blank active
++    // area that the fresh shell will draw into.
++    try term.screens.active.scrollClear();
++
++    // Reset all live terminal state to the configured defaults.
++    term.modes.default = default_modes;
++    term.modes.reset();
++    term.scrolling_region = .{
++        .top = 0,
++        .bottom = term.rows - 1,
++        .left = 0,
++        .right = term.cols - 1,
++    };
++    term.tabstops.reset(8);
++    term.previous_char = null;
++    term.pwd.clearRetainingCapacity();
++    term.title.clearRetainingCapacity();
++    term.glyph_glossary.clearAndFree(alloc);
++    if (term.kitty_dnd) |dnd| {
++        dnd.destroy(alloc);
++        term.kitty_dnd = null;
++    }
++    term.status_display = .main;
++    term.cursor = .{
++        .default_style = opts.config.cursor_style,
++        .default_blink = opts.config.cursor_blink,
++    };
++    term.default_xt_checksum = opts.config.xt_checksum_extension;
++    term.flags = .{
++        .visible = term.flags.visible,
++        .resize_pull_scrollback = term.flags.resize_pull_scrollback,
++        .xt_checksum = opts.config.xt_checksum_extension,
++    };
++    term.flags.dirty.clear = true;
++
++    // Restore configured colors and palette defaults.
++    term.colors.palette.resetDefault(alloc);
++    try term.colors.palette.changeDefault(alloc, opts.config.palette);
++    term.colors.palette.resetAll();
++    term.colors.background = .init(opts.config.background.toTerminalRGB());
++    term.colors.foreground = .init(opts.config.foreground.toTerminalRGB());
++    term.colors.cursor = cursor: {
++        const color = opts.config.cursor_color orelse break :cursor .unset;
++        const rgb = color.toTerminalRGB() orelse break :cursor .unset;
++        break :cursor .init(rgb);
++    };
++
++    // Reset the active screen's transient state and cursor.
++    const screen = term.screens.active;
++    screen.saved_cursor = null;
++    screen.charset = .{};
++    screen.kitty_keyboard = .{};
++    screen.protected_mode = .off;
++    screen.semantic_prompt = .disabled;
++    screen.clearSelection();
++    screen.endHyperlink();
++    if (screen.cursor.hyperlink) |link| {
++        link.deinit(alloc);
++        alloc.destroy(link);
++        screen.cursor.hyperlink = null;
++    }
++    screen.cursor.hyperlink_id = 0;
++    screen.cursor.hyperlink_implicit_id = 0;
++    screen.cursor.style = .{};
++    screen.manualStyleUpdate() catch unreachable;
++    screen.cursor.protected = false;
++    screen.cursor.pending_wrap = false;
++    screen.cursor.semantic_content = .output;
++    screen.cursor.semantic_content_clear_eol = false;
++    term.setCursorStyle(.default);
++    term.setCursorPos(1, 1);
++    term.scrollViewport(.{ .bottom = {} });
++
++    term.setKittyGraphicsSizeLimit(alloc, opts.config.image_storage_limit);
++    if (comptime terminalpkg.options.kitty_graphics) {
++        term.setKittyGraphicsLoadingLimits(.allWithTempDir(global.tmpDirPath()));
++    }
++
++    return term;
++}
++
+ /// Initialize the termio state.
+ ///
+ /// This will also start the child process if the termio is configured
+@@ -269,38 +427,22 @@ pub fn init(self: *Termio, alloc: Allocator, opts: termio.Options) !void {
+         break :modes modes;
+     };
+ 
+-    // Create our terminal
+-    var term = try terminalpkg.Terminal.init(global.io(), alloc, opts: {
+-        const grid_size = opts.size.grid();
+-        break :opts .{
+-            .cols = grid_size.columns,
+-            .rows = grid_size.rows,
+-            .max_scrollback_bytes = opts.full_config.@"scrollback-limit-bytes".optional(),
+-            .max_scrollback_lines = opts.full_config.@"scrollback-limit-lines".optional(),
+-            .default_modes = default_modes,
+-            .default_cursor_style = opts.config.cursor_style,
+-            .default_cursor_blink = opts.config.cursor_blink,
+-            .default_xt_checksum = opts.config.xt_checksum_extension,
+-            .colors = .{
+-                .background = .init(opts.config.background.toTerminalRGB()),
+-                .foreground = .init(opts.config.foreground.toTerminalRGB()),
+-                .cursor = cursor: {
+-                    const color = opts.config.cursor_color orelse break :cursor .unset;
+-                    const rgb = color.toTerminalRGB() orelse break :cursor .unset;
+-                    break :cursor .init(rgb);
+-                },
+-                .palette = .default,
+-            },
+-            .kitty_image_storage_limit = opts.config.image_storage_limit,
+-            .kitty_image_loading_limits = .allWithTempDir(global.tmpDirPath()),
+-        };
+-    });
++    // Create our terminal, restoring a saved snapshot when possible.
++    var restored = false;
++    var term: terminalpkg.Terminal = undefined;
++    if (opts.snapshot) |bytes| {
++        if (initRestoredTerminal(alloc, opts, default_modes, bytes)) |value| {
++            term = value;
++            restored = true;
++        } else |err| {
++            log.warn("failed to restore terminal snapshot err={}", .{err});
++        }
++    }
++    if (!restored) {
++        term = try initFreshTerminal(alloc, opts, default_modes);
++    }
+     errdefer term.deinit(alloc);
+ 
+-    // The default palette may be an allocator-owned copy, so it is set
+-    // once the terminal owns its memory and can release it on deinit.
+-    try term.colors.palette.changeDefault(alloc, opts.config.palette);
+-
+     // Setup our terminal size in pixels for certain requests.
+     term.width_px = term.cols * opts.size.cell.width;
+     term.height_px = term.rows * opts.size.cell.height;
