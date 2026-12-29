@@ -484,6 +484,7 @@
 			fileSystemSynchronizedGroups = (
 				915538102EDAE8C30024996F /* QuiperShared */,
 				915539042EDAE8C30024996F /* QuiperLinkHelper */,
+				9E5B10102EDB00000024996F /* QuiperVersionSupport */,
 			);
 			name = QuiperLinkHelper;
 			packageProductDependencies = (

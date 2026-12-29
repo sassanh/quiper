@@ -14,6 +14,7 @@ struct EngineSandboxEnforcementTests {
         let layout = EngineSandboxLayout.layout(in: scratch.engine)
         let profile = EngineSandboxProfile.text(
             layout: layout,
+            inbound: .none,
             outbound: .localhostOnly,
             userTemporaryDirectory: EngineSandboxUserTemporaryDirectory.path()
         )
@@ -49,6 +50,132 @@ struct EngineSandboxEnforcementTests {
         #expect(result.standardOutput.contains("localhost=errno61"), "\(result.standardOutput)")
         // The kernel refuses before a packet leaves the Mac.
         #expect(result.standardOutput.contains("external=errno1"), "\(result.standardOutput)")
+    }
+
+    @Test func outboundNoneProfile_BlocksAllOutboundIPButKeepsUnixSocketsReachable() throws {
+        let scratch = try EngineSandboxTestSupport.makeEngineDirectory()
+        defer { try? FileManager.default.removeItem(at: scratch.base) }
+        let layout = EngineSandboxLayout.layout(in: scratch.engine)
+        let profile = EngineSandboxProfile.text(
+            layout: layout,
+            inbound: .none,
+            outbound: .none,
+            userTemporaryDirectory: EngineSandboxUserTemporaryDirectory.path()
+        )
+        let profileURL = scratch.base.appendingPathComponent("profile.sb")
+        try profile.write(to: profileURL, atomically: true, encoding: .utf8)
+
+        let missingSocketPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quiper-probe-\(UUID().uuidString.prefix(8)).sock").path
+        let probe = """
+        import socket, sys
+        def attempt(label, family, address):
+            connection = socket.socket(family)
+            connection.settimeout(2)
+            try:
+                connection.connect(address)
+                print(label + "=connected")
+            except OSError as error:
+                print(label + "=errno" + str(error.errno))
+        attempt("unix", socket.AF_UNIX, sys.argv[1])
+        attempt("localhost", socket.AF_INET, ("127.0.0.1", 9))
+        attempt("external", socket.AF_INET, ("1.1.1.1", 443))
+        """
+        let result = try runProcess(
+            executablePath: "/usr/bin/sandbox-exec",
+            arguments: ["-f", profileURL.path, "/usr/bin/python3", "-c", probe, missingSocketPath]
+        )
+
+        #expect(result.status == 0, "sandbox-exec failed: \(result.standardError)")
+        // Unix sockets are still reachable; the missing path yields ENOENT.
+        #expect(result.standardOutput.contains("unix=errno2"), "\(result.standardOutput)")
+        // Both localhost and external IP connects are refused by the profile.
+        #expect(result.standardOutput.contains("localhost=errno1"), "\(result.standardOutput)")
+        #expect(result.standardOutput.contains("external=errno1"), "\(result.standardOutput)")
+    }
+
+    @Test func inboundModes_ControlBindingInTheProfile() throws {
+        let scratch = try EngineSandboxTestSupport.makeEngineDirectory()
+        defer { try? FileManager.default.removeItem(at: scratch.base) }
+        let layout = EngineSandboxLayout.layout(in: scratch.engine)
+        let probe = """
+        import socket
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            listener.bind(("127.0.0.1", 0))
+            print("bind=ok")
+        except OSError as error:
+            print("bind=errno" + str(error.errno))
+        """
+        for (inbound, expected) in [(EngineSandboxInbound.none, "bind=errno1"), (.any, "bind=ok")] {
+            let profile = EngineSandboxProfile.text(
+                layout: layout,
+                inbound: inbound,
+                outbound: .anyIP,
+                userTemporaryDirectory: EngineSandboxUserTemporaryDirectory.path()
+            )
+            let profileURL = scratch.base.appendingPathComponent("profile-\(inbound.rawValue).sb")
+            try profile.write(to: profileURL, atomically: true, encoding: .utf8)
+
+            let result = try runProcess(
+                executablePath: "/usr/bin/sandbox-exec",
+                arguments: ["-f", profileURL.path, "/usr/bin/python3", "-c", probe]
+            )
+
+            #expect(result.status == 0, "sandbox-exec failed: \(result.standardError)")
+            #expect(result.standardOutput.contains(expected), "\(inbound.rawValue): \(result.standardOutput)")
+        }
+    }
+
+    @Test func helper_PrintProfileUsesSelectedNetworkModes() throws {
+        let scratch = try EngineSandboxTestSupport.makeEngineDirectory()
+        defer { try? FileManager.default.removeItem(at: scratch.base) }
+        let helperURL = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/MacOS/QuiperEngineShell")
+        #expect(
+            FileManager.default.isExecutableFile(atPath: helperURL.path),
+            "the app bundle must embed QuiperEngineShell at \(helperURL.path)"
+        )
+
+        let listeningWithLocalhostOutbound = try runProcess(
+            executablePath: helperURL.path,
+            arguments: [
+                "--engine-directory", scratch.engine.path,
+                "--inbound", "any",
+                "--outbound", "localhost",
+                "--print-profile"
+            ]
+        )
+        #expect(
+            listeningWithLocalhostOutbound.status == 0,
+            "helper failed: \(listeningWithLocalhostOutbound.standardError)"
+        )
+        #expect(!listeningWithLocalhostOutbound.standardOutput.contains("network-bind"))
+        #expect(!listeningWithLocalhostOutbound.standardOutput.contains("network-inbound"))
+        #expect(
+            listeningWithLocalhostOutbound.standardOutput.contains(
+                "(deny network-outbound (remote ip \"*:*\"))"
+            )
+        )
+        #expect(
+            listeningWithLocalhostOutbound.standardOutput.contains(
+                "(allow network-outbound (remote ip \"localhost:*\"))"
+            )
+        )
+
+        let fullyClosed = try runProcess(
+            executablePath: helperURL.path,
+            arguments: [
+                "--engine-directory", scratch.engine.path,
+                "--inbound", "none",
+                "--outbound", "none",
+                "--print-profile"
+            ]
+        )
+        #expect(fullyClosed.status == 0, "helper failed: \(fullyClosed.standardError)")
+        #expect(fullyClosed.standardOutput.contains("(deny network-inbound (local ip \"*:*\"))"))
+        #expect(fullyClosed.standardOutput.contains("(deny network-outbound (remote ip \"*:*\"))"))
+        #expect(!fullyClosed.standardOutput.contains("(allow network-outbound"))
     }
 
     @Test func helper_StartsWithTheConstructedPath() throws {

@@ -72,6 +72,8 @@ struct Service: Codable, Identifiable {
     var autoLockInactivityTimeout: Int = 5
     var preservePrompt: Bool = true
     var restoreTerminalStateAfterRelaunch: Bool = true
+    var sandboxInbound: EngineSandboxInbound = .none
+    var sandboxOutbound: EngineSandboxOutbound = .anyIP
     var templateActionScriptSync: [UUID: Bool] = [:]
     var templatePromptInputSelectorSync: Bool = false
     var templateCustomCSSSync: Bool = false
@@ -101,6 +103,8 @@ struct Service: Codable, Identifiable {
         case autoLockPolicy // Keep for decoding legacy settings
         case preservePrompt
         case restoreTerminalStateAfterRelaunch
+        case sandboxInbound
+        case sandboxOutbound
         case templateActionScriptSync
         case templatePromptInputSelectorSync
         case templateCustomCSSSync
@@ -128,7 +132,9 @@ struct Service: Codable, Identifiable {
          restoreTerminalStateAfterRelaunch: Bool = true,
          templateActionScriptSync: [UUID: Bool] = [:],
          templatePromptInputSelectorSync: Bool = false,
-         templateCustomCSSSync: Bool = false) {
+         templateCustomCSSSync: Bool = false,
+         sandboxInbound: EngineSandboxInbound = .none,
+         sandboxOutbound: EngineSandboxOutbound = .anyIP) {
         self.id = id
         self.name = name
         self.url = url
@@ -149,6 +155,8 @@ struct Service: Codable, Identifiable {
         self.autoLockInactivityTimeout = autoLockInactivityTimeout
         self.preservePrompt = preservePrompt
         self.restoreTerminalStateAfterRelaunch = restoreTerminalStateAfterRelaunch
+        self.sandboxInbound = sandboxInbound
+        self.sandboxOutbound = sandboxOutbound
         self.templateActionScriptSync = templateActionScriptSync
         self.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         self.templateCustomCSSSync = templateCustomCSSSync
@@ -228,6 +236,8 @@ struct Service: Codable, Identifiable {
         autoLockInactivityTimeout = try container.decodeIfPresent(Int.self, forKey: .autoLockInactivityTimeout) ?? 5
         preservePrompt = try container.decodeBoolIfPresent(forKey: .preservePrompt) ?? true
         restoreTerminalStateAfterRelaunch = try container.decodeBoolIfPresent(forKey: .restoreTerminalStateAfterRelaunch) ?? true
+        sandboxInbound = try container.decodeIfPresent(EngineSandboxInbound.self, forKey: .sandboxInbound) ?? .none
+        sandboxOutbound = try container.decodeIfPresent(EngineSandboxOutbound.self, forKey: .sandboxOutbound) ?? .anyIP
         templateActionScriptSync = try container.decodeIfPresent([UUID: Bool].self, forKey: .templateActionScriptSync) ?? [:]
         templatePromptInputSelectorSync = try container.decodeBoolIfPresent(forKey: .templatePromptInputSelectorSync) ?? false
         templateCustomCSSSync = try container.decodeBoolIfPresent(forKey: .templateCustomCSSSync) ?? false
@@ -269,6 +279,8 @@ struct Service: Codable, Identifiable {
             }
             try container.encode(preservePrompt, forKey: .preservePrompt)
             try container.encode(restoreTerminalStateAfterRelaunch, forKey: .restoreTerminalStateAfterRelaunch)
+            try container.encode(sandboxInbound, forKey: .sandboxInbound)
+            try container.encode(sandboxOutbound, forKey: .sandboxOutbound)
             if !templateActionScriptSync.isEmpty {
                 try container.encode(templateActionScriptSync, forKey: .templateActionScriptSync)
             }

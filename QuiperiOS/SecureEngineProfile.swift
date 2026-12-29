@@ -13,6 +13,8 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
     var iconManuallyUnset: Bool?
     var preservePrompt: Bool
     var restoreTerminalStateAfterRelaunch: Bool = true
+    var sandboxInbound: EngineSandboxInbound = .none
+    var sandboxOutbound: EngineSandboxOutbound = .anyIP
     var templateActionScriptSync: [UUID: Bool]
     var templatePromptInputSelectorSync: Bool
     var templateCustomCSSSync: Bool
@@ -23,7 +25,9 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case url, engineType, pinnedTabURLs, focusSelector, actionScripts
         case customCSS, routingRules, iconBase64, iconManuallyUnset
-        case preservePrompt, restoreTerminalStateAfterRelaunch, templateActionScriptSync
+        case preservePrompt, restoreTerminalStateAfterRelaunch
+        case sandboxInbound, sandboxOutbound
+        case templateActionScriptSync
         case templatePromptInputSelectorSync, templateCustomCSSSync
         case lockOnSwitchAway, lockAfterInactivity, autoLockInactivityTimeout
     }
@@ -44,6 +48,8 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         iconManuallyUnset = try container.decodeIfPresent(Bool.self, forKey: .iconManuallyUnset)
         preservePrompt = try container.decodeIfPresent(Bool.self, forKey: .preservePrompt) ?? true
         restoreTerminalStateAfterRelaunch = try container.decodeIfPresent(Bool.self, forKey: .restoreTerminalStateAfterRelaunch) ?? true
+        sandboxInbound = try container.decodeIfPresent(EngineSandboxInbound.self, forKey: .sandboxInbound) ?? .none
+        sandboxOutbound = try container.decodeIfPresent(EngineSandboxOutbound.self, forKey: .sandboxOutbound) ?? .anyIP
         templateActionScriptSync = try container.decodeIfPresent([UUID: Bool].self, forKey: .templateActionScriptSync) ?? [:]
         templatePromptInputSelectorSync = try container.decodeIfPresent(Bool.self, forKey: .templatePromptInputSelectorSync) ?? false
         templateCustomCSSSync = try container.decodeIfPresent(Bool.self, forKey: .templateCustomCSSSync) ?? false
@@ -64,6 +70,8 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         iconManuallyUnset = service.iconManuallyUnset
         preservePrompt = service.preservePrompt
         restoreTerminalStateAfterRelaunch = service.restoreTerminalStateAfterRelaunch
+        sandboxInbound = service.sandboxInbound
+        sandboxOutbound = service.sandboxOutbound
         templateActionScriptSync = service.templateActionScriptSync
         templatePromptInputSelectorSync = service.templatePromptInputSelectorSync
         templateCustomCSSSync = service.templateCustomCSSSync
@@ -87,6 +95,8 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         service.iconManuallyUnset = iconManuallyUnset
         service.preservePrompt = preservePrompt
         service.restoreTerminalStateAfterRelaunch = restoreTerminalStateAfterRelaunch
+        service.sandboxInbound = sandboxInbound
+        service.sandboxOutbound = sandboxOutbound
         service.templateActionScriptSync = templateActionScriptSync
         service.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         service.templateCustomCSSSync = templateCustomCSSSync

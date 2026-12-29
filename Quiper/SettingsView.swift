@@ -3018,12 +3018,130 @@ struct ServiceDetailView: View {
                             }
                         }
                     }
+
+                    SettingsSection(
+                        title: "Network",
+                        icon: "network",
+                        iconColor: .teal.settingsResolved
+                    ) {
+                        SettingsRow(
+                            title: "Inbound Connections",
+                            message: "Whether terminal processes in this engine can listen for incoming connections on any network interface.",
+                            icon: "arrow.down.left",
+                            iconColor: .teal.settingsResolved
+                        ) {
+                            HStack(spacing: 10) {
+                                ForEach(EngineSandboxInbound.allCases) { inbound in
+                                    sandboxInboundCard(inbound)
+                                }
+                            }
+                        }
+
+                        SettingsDivider()
+
+                        SettingsRow(
+                            title: "Outbound Connections",
+                            message: "Control which IP addresses terminal processes in this engine can connect to. Localhost reaches only this Mac; Unix sockets stay available in every mode.",
+                            icon: "arrow.up.right",
+                            iconColor: .teal.settingsResolved
+                        ) {
+                            HStack(spacing: 10) {
+                                ForEach(EngineSandboxOutbound.allCases) { outbound in
+                                    sandboxOutboundCard(outbound)
+                                }
+                            }
+                        }
+
+                        SettingsDivider()
+
+                        HStack(spacing: 5) {
+                            Image(systemName: "exclamationmark.circle")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Changes apply to newly opened terminal sessions.")
+                                .font(.caption)
+                        }
+                        .foregroundColor(.orange.opacity(0.85))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    }
                 }
             }
             .contentMargins(.trailing, 12, for: .scrollContent)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func sandboxInboundCard(_ inbound: EngineSandboxInbound) -> some View {
+        let isSelected = service.sandboxInbound == inbound
+        return Button {
+            guard service.sandboxInbound != inbound else { return }
+            service.sandboxInbound = inbound
+            settings.saveSettings()
+            appController?.reloadServices()
+        } label: {
+            VStack(spacing: 6) {
+                sandboxNetworkPreview(
+                    symbol: inbound == .any ? "arrow.down.left" : "network.slash",
+                    isBlocked: inbound == .none
+                )
+                .frame(width: 88, height: 44)
+                .pickerCardStyle(isSelected: isSelected, accentColor: .teal)
+                Text(inbound.displayName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(isSelected ? .primary : .secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("SandboxInbound\(inbound == .none ? "None" : "Any")")
+    }
+
+    private func sandboxOutboundCard(_ outbound: EngineSandboxOutbound) -> some View {
+        let isSelected = service.sandboxOutbound == outbound
+        return Button {
+            guard service.sandboxOutbound != outbound else { return }
+            service.sandboxOutbound = outbound
+            settings.saveSettings()
+            appController?.reloadServices()
+        } label: {
+            VStack(spacing: 6) {
+                sandboxNetworkPreview(
+                    symbol: sandboxOutboundSymbol(outbound),
+                    isBlocked: outbound == .none
+                )
+                .frame(width: 88, height: 44)
+                .pickerCardStyle(isSelected: isSelected, accentColor: .teal)
+                Text(outbound.displayName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(isSelected ? .primary : .secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("SandboxOutbound\(outbound.displayName)")
+    }
+
+    private func sandboxOutboundSymbol(_ outbound: EngineSandboxOutbound) -> String {
+        switch outbound {
+        case .none: return "network.slash"
+        case .localhostOnly: return "desktopcomputer"
+        case .anyIP: return "globe"
+        }
+    }
+
+    private func sandboxNetworkPreview(symbol: String, isBlocked: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.secondary.opacity(0.4), lineWidth: 1)
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(isBlocked ? .secondary : Color.teal.settingsResolved)
+            if isBlocked {
+                Capsule()
+                    .fill(Color.red.opacity(0.8))
+                    .frame(width: 2, height: 38)
+                    .rotationEffect(.degrees(45))
+            }
+        }
     }
 
     private func restoreTerminalStateCard(label: String, isEnabled: Bool) -> some View {

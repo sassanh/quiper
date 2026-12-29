@@ -254,7 +254,9 @@ final class EngineTerminalManager {
 
         let command = shellQuotedCommand(
             executable: helperURL.path,
-            engineDirectory: engineDirectory.path
+            engineDirectory: engineDirectory.path,
+            inbound: service.sandboxInbound,
+            outbound: service.sandboxOutbound
         )
         // Create the surface before the view joins the window: Ghostty makes
         // the host view layer-hosting by assigning its own Metal layer, which
@@ -312,10 +314,20 @@ final class EngineTerminalManager {
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
     }
 
-    private func shellQuotedCommand(executable: String, engineDirectory: String) -> String {
-        [executable, "--engine-directory", engineDirectory, "--outbound", "any"]
-            .map(shellQuote)
-            .joined(separator: " ")
+    private func shellQuotedCommand(
+        executable: String,
+        engineDirectory: String,
+        inbound: EngineSandboxInbound,
+        outbound: EngineSandboxOutbound
+    ) -> String {
+        [
+            executable,
+            "--engine-directory", engineDirectory,
+            "--inbound", inbound.rawValue,
+            "--outbound", outbound.rawValue
+        ]
+        .map(shellQuote)
+        .joined(separator: " ")
     }
 
     private func shellQuote(_ value: String) -> String {

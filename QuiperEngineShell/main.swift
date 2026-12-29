@@ -16,9 +16,10 @@ private let usageText = """
 usage: QuiperEngineShell --engine-directory <path> [options]
 
 options:
-  --outbound any|localhost   Outbound network scope (default: any)
-  --shell <path>             Shell to launch (default: your login shell)
-  --print-profile            Print the Seatbelt profile and exit
+  --inbound none|any             Inbound network scope (default: none)
+  --outbound none|localhost|any  Outbound network scope (default: any)
+  --shell <path>                 Shell to launch (default: your login shell)
+  --print-profile                Print the Seatbelt profile and exit
 """
 
 private enum ExitCode {
@@ -88,6 +89,7 @@ private func run() -> Int32 {
     }
 
     var engineDirectoryPath: String?
+    var inbound = EngineSandboxInbound.none
     var outbound = EngineSandboxOutbound.anyIP
     var shellPath: String?
     var printsProfileOnly = false
@@ -102,9 +104,15 @@ private func run() -> Int32 {
             }
             arguments.removeFirst()
             engineDirectoryPath = value
+        case "--inbound":
+            guard let value = arguments.first, let parsed = EngineSandboxInbound(rawValue: value) else {
+                fail("--inbound must be \"none\" or \"any\"\n\(usageText)", code: ExitCode.usage)
+            }
+            arguments.removeFirst()
+            inbound = parsed
         case "--outbound":
             guard let value = arguments.first, let parsed = EngineSandboxOutbound(rawValue: value) else {
-                fail("--outbound must be \"any\" or \"localhost\"\n\(usageText)", code: ExitCode.usage)
+                fail("--outbound must be \"none\", \"localhost\", or \"any\"\n\(usageText)", code: ExitCode.usage)
             }
             arguments.removeFirst()
             outbound = parsed
@@ -131,6 +139,7 @@ private func run() -> Int32 {
     let layout = EngineSandboxLayout.layout(in: engineDirectoryURL)
     let profile = EngineSandboxProfile.text(
         layout: layout,
+        inbound: inbound,
         outbound: outbound,
         userTemporaryDirectory: EngineSandboxUserTemporaryDirectory.path()
     )

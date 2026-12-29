@@ -130,6 +130,22 @@ final class ServiceTests: XCTestCase {
 
         XCTAssertFalse(decoded.restoreTerminalStateAfterRelaunch)
     }
+
+    func testServiceCodableWithSandboxNetworkModes() throws {
+        let original = Service(
+            name: "Codable Test",
+            url: "https://test.com",
+            focus_selector: "#input",
+            sandboxInbound: .any,
+            sandboxOutbound: .none
+        )
+
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(Service.self, from: data)
+
+        XCTAssertEqual(decoded.sandboxInbound, .any)
+        XCTAssertEqual(decoded.sandboxOutbound, .none)
+    }
     
     func testServiceDecodesWithMissingOptionalFields() throws {
         // Test backward compatibility - old JSON without new fields
@@ -152,6 +168,8 @@ final class ServiceTests: XCTestCase {
         XCTAssertFalse(service.templatePromptInputSelectorSync)
         XCTAssertFalse(service.templateCustomCSSSync)
         XCTAssertTrue(service.restoreTerminalStateAfterRelaunch)
+        XCTAssertEqual(service.sandboxInbound, .none)
+        XCTAssertEqual(service.sandboxOutbound, .anyIP)
         XCTAssertNil(service.activationShortcut)
     }
 }

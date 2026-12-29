@@ -3,17 +3,20 @@ import Testing
 @testable import Quiper
 
 /// Covers the Seatbelt profile the engine shell runs under: a write-jail on
-/// the sandbox root, no listening or incoming IP sockets, and the two outbound
-/// modes.
+/// the sandbox root and the independent inbound and outbound IP scopes.
 @MainActor
 struct EngineSandboxProfileTests {
 
     private let layout = EngineSandboxLayout.layout(in: URL(fileURLWithPath: "/tmp/engine"))
     private let userTemporaryDirectory = "/private/var/folders/aa/bb/T"
 
-    private func text(outbound: EngineSandboxOutbound) -> String {
+    private func text(
+        inbound: EngineSandboxInbound = .none,
+        outbound: EngineSandboxOutbound
+    ) -> String {
         EngineSandboxProfile.text(
             layout: layout,
+            inbound: inbound,
             outbound: outbound,
             userTemporaryDirectory: userTemporaryDirectory
         )
@@ -33,8 +36,8 @@ struct EngineSandboxProfileTests {
         #expect(!profile.contains("(subpath \"\(layout.rootURL.path)x\")"))
     }
 
-    @Test func profile_DeniesListeningAndIncomingIPSocketsButLeavesUnixSocketsOpen() {
-        let profile = text(outbound: .anyIP)
+    @Test func profile_DeniesListeningAndIncomingIPSocketsWhenInboundIsNone() {
+        let profile = text(inbound: .none, outbound: .anyIP)
 
         // The rule is "no IP servers at all": it covers UDP as well as TCP, so
         // UDP clients that bind a socket (`dig`, `host`) are expected to fail
@@ -46,8 +49,26 @@ struct EngineSandboxProfileTests {
         #expect(!profile.contains("(deny network-inbound)\n"))
     }
 
+    @Test func profile_LeavesInboundOpenWhenInboundIsAny() {
+        let profile = text(inbound: .any, outbound: .anyIP)
+
+        #expect(!profile.contains("network-bind"))
+        #expect(!profile.contains("network-inbound"))
+        #expect(!profile.contains("network-outbound"))
+    }
+
     @Test func profile_AnyIPLeavesOutboundOpen() {
         #expect(!text(outbound: .anyIP).contains("network-outbound"))
+    }
+
+    @Test func profile_NoneDeniesEveryOutboundIP() {
+        let lines = text(outbound: .none).split(separator: "\n").map(String.init)
+
+        #expect(lines.contains("(deny network-outbound (remote ip \"*:*\"))"))
+        // A bare deny also blocks unix-socket connect, taking down ssh-agent,
+        // tmux, and mDNSResponder; the outbound deny must name remote IPs.
+        #expect(!lines.contains("(deny network-outbound)"))
+        #expect(!lines.contains { $0.contains("(allow network-outbound") })
     }
 
     @Test func profile_LocalhostOnlyDeniesOutboundThenAllowsLocalhost() throws {
@@ -66,9 +87,22 @@ struct EngineSandboxProfileTests {
         #expect(!lines.contains { $0.contains("network-outbound") && $0.contains("(local ip") })
     }
 
+    @Test func profile_CombinesIndependentInboundAndOutboundScopes() {
+        let listeningWithLocalhostOutbound = text(inbound: .any, outbound: .localhostOnly)
+        #expect(!listeningWithLocalhostOutbound.contains("network-bind"))
+        #expect(!listeningWithLocalhostOutbound.contains("network-inbound"))
+        #expect(listeningWithLocalhostOutbound.contains("(deny network-outbound (remote ip \"*:*\"))"))
+        #expect(listeningWithLocalhostOutbound.contains("(allow network-outbound (remote ip \"localhost:*\"))"))
+
+        let fullyClosed = text(inbound: .none, outbound: .none)
+        #expect(fullyClosed.contains("(deny network-inbound (local ip \"*:*\"))"))
+        #expect(fullyClosed.contains("(deny network-outbound (remote ip \"*:*\"))"))
+    }
+
     @Test func profile_OmitsTheTempDirectoryRuleWhenThereIsNoTempDirectory() {
         let profile = EngineSandboxProfile.text(
             layout: layout,
+            inbound: .none,
             outbound: .anyIP,
             userTemporaryDirectory: ""
         )

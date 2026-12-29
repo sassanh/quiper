@@ -1,23 +1,5 @@
 import Foundation
 
-/// How a jailed shell may open outbound network connections. Seatbelt can
-/// tell localhost apart from everything else but cannot whitelist an arbitrary
-/// host, address, or CIDR — only `*` and `localhost` are legal hosts — so
-/// these two modes are the whole outbound switch.
-enum EngineSandboxOutbound: String, CaseIterable, Sendable {
-    /// Any destination: the cloud APIs most engines talk to.
-    case anyIP = "any"
-    /// Localhost only: local model servers and other local daemons.
-    case localhostOnly = "localhost"
-
-    var displayName: String {
-        switch self {
-        case .anyIP: return "Any IP"
-        case .localhostOnly: return "Localhost Only"
-        }
-    }
-}
-
 /// The per-user temporary directory macOS hands out
 /// (`/var/folders/…/T/`). System tools such as macOS's `mktemp`, clang, and
 /// Cocoa's temporary files use it directly and ignore `TMPDIR`, so the jail
@@ -36,15 +18,13 @@ enum EngineSandboxUserTemporaryDirectory {
 /// The profile is a write-jail: reads of the Mac stay open so the shell can
 /// run Homebrew, Xcode, and inspect a project; writes go to the engine's
 /// sandbox root, the user's temporary directory, and the devices every
-/// process needs. Listening sockets and incoming IP traffic are denied —
-/// nothing in the jail is a server — including UDP, so UDP-only clients such
-/// as `dig` and `host` cannot bind; `getaddrinfo` and TCP tools are
-/// unaffected. The deny is scoped to IP so unix sockets stay open for IPC
-/// such as ssh-agent, gpg-agent, and tmux; a bare `(deny network-bind)` would
-/// take those down with it. The same scoping applies to localhost-only
-/// outbound: unix-socket `connect()` counts as outbound, so the deny names
-/// remote IPs and leaves unix sockets reachable. The profile is inherited
-/// across fork and exec, so it covers the whole process tree.
+/// process needs. Inbound and outbound IP scopes are chosen per engine. The
+/// inbound deny is scoped to IP so unix sockets stay open for IPC such as
+/// ssh-agent, gpg-agent, and tmux; a bare `(deny network-bind)` would take
+/// those down with it. The same scoping applies to localhost-only outbound:
+/// unix-socket `connect()` counts as outbound, so the deny names remote IPs
+/// and leaves unix sockets reachable. The profile is inherited across fork
+/// and exec, so it covers the whole process tree.
 enum EngineSandboxProfile {
     /// Devices a process writes to directly. Everything else outside the
     /// allowed directories is read-only.
@@ -52,6 +32,7 @@ enum EngineSandboxProfile {
 
     static func text(
         layout: EngineSandboxLayout,
+        inbound: EngineSandboxInbound,
         outbound: EngineSandboxOutbound,
         userTemporaryDirectory: String
     ) -> String {
@@ -65,18 +46,26 @@ enum EngineSandboxProfile {
             "(allow default)",
             "; Write-jail: everything outside the allowed directories is read-only.",
             "(deny file-write*)",
-            "(allow file-write* \(writableSubpaths.map { "(subpath \(quoted($0)))" }.joined(separator: " ")))",
-            "; Nothing in the jail is a server: no listening or incoming IP sockets.",
-            "(deny network-bind (local ip \"*:*\"))",
-            "(deny network-inbound (local ip \"*:*\"))"
+            "(allow file-write* \(writableSubpaths.map { "(subpath \(quoted($0)))" }.joined(separator: " ")))"
         ]
+        switch inbound {
+        case .none:
+            lines.append("; Nothing in the jail is a server: no listening or incoming IP sockets.")
+            lines.append("(deny network-bind (local ip \"*:*\"))")
+            lines.append("(deny network-inbound (local ip \"*:*\"))")
+        case .any:
+            lines.append("; Inbound IP connections are allowed on every local interface.")
+        }
         switch outbound {
-        case .anyIP:
-            break
+        case .none:
+            lines.append("; Outbound IP connections are denied; unix sockets stay reachable.")
+            lines.append("(deny network-outbound (remote ip \"*:*\"))")
         case .localhostOnly:
-            lines.append("; Outbound connections only to localhost.")
+            lines.append("; Outbound IP connections limited to localhost.")
             lines.append("(deny network-outbound (remote ip \"*:*\"))")
             lines.append("(allow network-outbound (remote ip \"localhost:*\"))")
+        case .anyIP:
+            break
         }
         return lines.joined(separator: "\n")
     }

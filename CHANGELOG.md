@@ -8,6 +8,7 @@
 - **iPad Shortcuts Are Configurable in Settings**: A new Keyboard Shortcuts screen always shows what a hardware keyboard can do and lets you record navigation and direct-selection shortcuts, with each engine's activation shortcut beside its settings and each action's shortcut beside its action.
 - **Configure Ghostty Globally**: A new **Terminal** section in General Settings edits a global `ghostty.conf` in Quiper's data folder, with a bundled latest-default template and live reload for open terminals.
 - **Choose Which Engines Restore Terminal Sessions**: Each engine's new **Sandbox** tab lets you turn restoring open terminal sessions after relaunch on or off for that engine.
+- **Control Each Engine's Sandbox Network Access**: Each engine's **Sandbox** tab now sets whether its terminal processes accept incoming connections and whether they reach any address, only this Mac, or no IP addresses at all, while Unix sockets stay available. Changes apply to newly opened terminal sessions.
 
 ### Fixed
 

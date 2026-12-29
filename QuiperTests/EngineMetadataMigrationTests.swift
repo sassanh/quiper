@@ -102,6 +102,76 @@ final class EngineMetadataMigrationTests: XCTestCase {
         XCTAssertFalse(service.restoreTerminalStateAfterRelaunch)
     }
 
+    func testSecuredMetadataRoundTripsSandboxNetworkModes() throws {
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            sandboxInbound: .any,
+            sandboxOutbound: .none
+        )
+
+        let metadata = SecuredEngineMetadata(from: service)
+        let decoded = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: JSONEncoder().encode(metadata)
+        )
+        service.sandboxInbound = .none
+        service.sandboxOutbound = .anyIP
+        decoded.apply(to: &service)
+        XCTAssertEqual(service.sandboxInbound, .any)
+        XCTAssertEqual(service.sandboxOutbound, .none)
+
+        let data = try JSONEncoder().encode(service)
+        let decodedService = try JSONDecoder().decode(Service.self, from: data)
+        XCTAssertEqual(decodedService.sandboxInbound, .any)
+        XCTAssertEqual(decodedService.sandboxOutbound, .none)
+    }
+
+    func testLegacySecuredMetadataDefaultsSandboxNetworkModes() throws {
+        let json = """
+        {"url":"https://example.com","focus_selector":"#prompt"}
+        """
+        let metadata = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: Data(json.utf8)
+        )
+        XCTAssertEqual(metadata.sandboxInbound, .none)
+        XCTAssertEqual(metadata.sandboxOutbound, .anyIP)
+
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            sandboxInbound: .any,
+            sandboxOutbound: .none
+        )
+        metadata.apply(to: &service)
+        XCTAssertEqual(service.sandboxInbound, .none)
+        XCTAssertEqual(service.sandboxOutbound, .anyIP)
+    }
+
+    func testSecuredMetadataSandboxModesAreAuthoritativeOverOuterService() throws {
+        let json = """
+        {"url":"https://example.com","focus_selector":"#prompt","preservePrompt":true,"sandboxInbound":"any","sandboxOutbound":"localhost"}
+        """
+        let metadata = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: Data(json.utf8)
+        )
+
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            sandboxInbound: .none,
+            sandboxOutbound: .anyIP
+        )
+        metadata.apply(to: &service)
+        XCTAssertEqual(service.sandboxInbound, .any)
+        XCTAssertEqual(service.sandboxOutbound, .localhostOnly)
+    }
+
     func testLockedExportDefaultsEncryptedRestoreTerminalState() throws {
         let originalServices = Settings.shared.services
         defer { Settings.shared.services = originalServices }
@@ -109,7 +179,9 @@ final class EngineMetadataMigrationTests: XCTestCase {
             name: "Secure Engine",
             url: "https://example.com",
             focus_selector: "#prompt",
-            restoreTerminalStateAfterRelaunch: false
+            restoreTerminalStateAfterRelaunch: false,
+            sandboxInbound: .any,
+            sandboxOutbound: .none
         )
         service.isEncrypted = true
         service.hasMigratedMetadata = true
@@ -120,5 +192,7 @@ final class EngineMetadataMigrationTests: XCTestCase {
             decryptedEngines: []
         )
         XCTAssertEqual(exported.services.first?.restoreTerminalStateAfterRelaunch, true)
+        XCTAssertEqual(exported.services.first?.sandboxInbound, EngineSandboxInbound.none)
+        XCTAssertEqual(exported.services.first?.sandboxOutbound, .anyIP)
     }
 }

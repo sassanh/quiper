@@ -31,6 +31,33 @@ struct IOSSecurityTests {
         #expect(metadata.restoreTerminalStateAfterRelaunch == true)
     }
 
+    @Test func secureProfilePreservesSandboxNetworkModes() throws {
+        var service = makeSensitiveService()
+        service.sandboxInbound = .any
+        service.sandboxOutbound = .none
+        let state = PersistedTabState(activeServiceID: service.id)
+        let profile = IOSSecuredEngineProfile(service: service, state: state, includeTabState: false)
+        let decoded = try JSONDecoder().decode(
+            IOSSecuredEngineProfile.self,
+            from: JSONEncoder().encode(profile)
+        )
+
+        #expect(decoded.metadata.sandboxInbound == .any)
+        #expect(decoded.metadata.sandboxOutbound == .none)
+        let applied = decoded.metadata.applying(to: Service(name: "Restored", url: "", focus_selector: ""))
+        #expect(applied.sandboxInbound == .any)
+        #expect(applied.sandboxOutbound == .none)
+    }
+
+    @Test func legacySecureProfileDefaultsSandboxNetworkModesToBlockedInboundAndAnyOutbound() throws {
+        let metadata = try JSONDecoder().decode(
+            IOSSecuredEngineMetadata.self,
+            from: Data("{}".utf8)
+        )
+        #expect(metadata.sandboxInbound == .none)
+        #expect(metadata.sandboxOutbound == .anyIP)
+    }
+
     @Test func encryptedProfileRoundTripsAndRejectsWrongKeyAndTampering() throws {
         let fixture = try SecurityFixture()
         defer { fixture.remove() }
