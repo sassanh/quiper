@@ -8,6 +8,29 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct IOSSecurityTests {
+    @Test func secureProfilePreservesRestoreTerminalStateAfterRelaunch() throws {
+        var service = makeSensitiveService()
+        service.restoreTerminalStateAfterRelaunch = false
+        let state = PersistedTabState(activeServiceID: service.id)
+        let profile = IOSSecuredEngineProfile(service: service, state: state, includeTabState: false)
+        let decoded = try JSONDecoder().decode(
+            IOSSecuredEngineProfile.self,
+            from: JSONEncoder().encode(profile)
+        )
+
+        #expect(decoded.metadata.restoreTerminalStateAfterRelaunch == false)
+        let applied = decoded.metadata.applying(to: Service(name: "Restored", url: "", focus_selector: ""))
+        #expect(applied.restoreTerminalStateAfterRelaunch == false)
+    }
+
+    @Test func legacySecureProfileDefaultsRestoreTerminalStateToEnabled() throws {
+        let metadata = try JSONDecoder().decode(
+            IOSSecuredEngineMetadata.self,
+            from: Data("{}".utf8)
+        )
+        #expect(metadata.restoreTerminalStateAfterRelaunch == true)
+    }
+
     @Test func encryptedProfileRoundTripsAndRejectsWrongKeyAndTampering() throws {
         let fixture = try SecurityFixture()
         defer { fixture.remove() }

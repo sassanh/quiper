@@ -391,6 +391,7 @@ struct PersistedSettings: Codable {
     var promptHistoryRecordOnSelectionClear: Bool?
     var promptHistoryLimit: Int?
     var tabNavigationRingSize: Int?
+    var ghosttyConfigSync: Bool?
     var hideQuiperWhenRetriggeringActiveEngineShortcut: Bool?
     var hasDismissedEngineSettingsShortcutNotice: Bool?
     var globalEngineDigitShortcutsEnabled: Bool?
@@ -449,6 +450,7 @@ struct PersistedSettings: Codable {
         case promptHistoryRecordOnSelectionClear
         case promptHistoryLimit
         case tabNavigationRingSize
+        case ghosttyConfigSync
         case hideQuiperWhenRetriggeringActiveEngineShortcut
         case hasDismissedEngineSettingsShortcutNotice
         case globalEngineDigitShortcutsEnabled
@@ -504,6 +506,7 @@ struct PersistedSettings: Codable {
          promptHistoryRecordOnSelectionClear: Bool? = nil,
          promptHistoryLimit: Int? = nil,
          tabNavigationRingSize: Int? = nil,
+         ghosttyConfigSync: Bool? = nil,
          hideQuiperWhenRetriggeringActiveEngineShortcut: Bool? = nil,
          hasDismissedEngineSettingsShortcutNotice: Bool? = nil,
          globalEngineDigitShortcutsEnabled: Bool? = nil,
@@ -551,6 +554,7 @@ struct PersistedSettings: Codable {
         self.promptHistoryRecordOnSelectionClear = promptHistoryRecordOnSelectionClear
         self.promptHistoryLimit = promptHistoryLimit
         self.tabNavigationRingSize = tabNavigationRingSize
+        self.ghosttyConfigSync = ghosttyConfigSync
         self.hideQuiperWhenRetriggeringActiveEngineShortcut = hideQuiperWhenRetriggeringActiveEngineShortcut
         self.hasDismissedEngineSettingsShortcutNotice = hasDismissedEngineSettingsShortcutNotice
         self.globalEngineDigitShortcutsEnabled = globalEngineDigitShortcutsEnabled
@@ -599,6 +603,7 @@ struct PersistedSettings: Codable {
          promptHistoryRecordOnSelectionClear: Bool? = nil,
          promptHistoryLimit: Int? = nil,
          tabNavigationRingSize: Int? = nil,
+         ghosttyConfigSync: Bool? = nil,
          hideQuiperWhenRetriggeringActiveEngineShortcut: Bool? = nil,
          hasDismissedEngineSettingsShortcutNotice: Bool? = nil,
          globalEngineDigitShortcutsEnabled: Bool? = nil,
@@ -644,6 +649,7 @@ struct PersistedSettings: Codable {
         self.promptHistoryRecordOnSelectionClear = promptHistoryRecordOnSelectionClear
         self.promptHistoryLimit = promptHistoryLimit
         self.tabNavigationRingSize = tabNavigationRingSize
+        self.ghosttyConfigSync = ghosttyConfigSync
         self.hideQuiperWhenRetriggeringActiveEngineShortcut = hideQuiperWhenRetriggeringActiveEngineShortcut
         self.hasDismissedEngineSettingsShortcutNotice = hasDismissedEngineSettingsShortcutNotice
         self.globalEngineDigitShortcutsEnabled = globalEngineDigitShortcutsEnabled
@@ -755,6 +761,7 @@ struct PersistedSettings: Codable {
         promptHistoryRecordOnSelectionClear = try container.decodeBoolIfPresent(forKey: .promptHistoryRecordOnSelectionClear)
         promptHistoryLimit = try container.decodeIfPresent(Int.self, forKey: .promptHistoryLimit)
         tabNavigationRingSize = try container.decodeIfPresent(Int.self, forKey: .tabNavigationRingSize)
+        ghosttyConfigSync = try container.decodeBoolIfPresent(forKey: .ghosttyConfigSync)
         hideQuiperWhenRetriggeringActiveEngineShortcut = try container.decodeBoolIfPresent(forKey: .hideQuiperWhenRetriggeringActiveEngineShortcut)
         hasDismissedEngineSettingsShortcutNotice = try container.decodeBoolIfPresent(forKey: .hasDismissedEngineSettingsShortcutNotice)
         globalEngineDigitShortcutsEnabled = try container.decodeBoolIfPresent(forKey: .globalEngineDigitShortcutsEnabled)

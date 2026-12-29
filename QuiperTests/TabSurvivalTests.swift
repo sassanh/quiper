@@ -315,6 +315,40 @@ struct TabSurvivalTests {
         #expect(settings.promptHistoryLimit == Settings.promptHistoryLimitRange.lowerBound)
     }
 
+    @Test func ghosttyConfigSync_DefaultPersistenceAndFiles() throws {
+        let settings = Settings.shared
+        _ = settings.loadSettings()
+        settings.ghosttyConfigSync = Settings.defaultGhosttyConfigSync
+        GhosttyConfigStorage.deleteConfig()
+        #expect(settings.ghosttyConfigSync == Settings.defaultGhosttyConfigSync)
+        #expect(settings.ghosttyConfig() == GhosttyConfigStorage.defaultConfig)
+
+        settings.setGhosttyConfigSync(false)
+        #expect(!settings.ghosttyConfigSync)
+        #expect(FileManager.default.fileExists(atPath: GhosttyConfigStorage.configURL.path))
+        #expect(GhosttyConfigStorage.loadConfig() == GhosttyConfigStorage.defaultConfig)
+
+        settings.saveGhosttyConfig("font-size = 15\n")
+        #expect(GhosttyConfigStorage.loadConfig() == "font-size = 15\n")
+        var payload = settings.makePersistedSettings()
+        #expect(payload.ghosttyConfigSync == false)
+        let decoded = try JSONDecoder().decode(
+            PersistedSettings.self,
+            from: JSONEncoder().encode(payload)
+        )
+        #expect(decoded.ghosttyConfigSync == false)
+
+        settings.setGhosttyConfigSync(true)
+        #expect(!FileManager.default.fileExists(atPath: GhosttyConfigStorage.configURL.path))
+
+        payload.ghosttyConfigSync = nil
+        settings.applyPersistedSettings(payload)
+        #expect(settings.ghosttyConfigSync == Settings.defaultGhosttyConfigSync)
+
+        settings.setGhosttyConfigSync(false)
+        settings.setGhosttyConfigSync(true)
+    }
+
     @Test func settings_TabSurvivalPolicyPersistence() throws {
         let settings = Settings.shared
         _ = settings.loadSettings() // Ensure settings are loaded/initialized first

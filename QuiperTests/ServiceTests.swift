@@ -116,6 +116,20 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(decoded.templatePromptInputSelectorSync)
         XCTAssertTrue(decoded.templateCustomCSSSync)
     }
+
+    func testServiceCodableWithRestoreTerminalStateAfterRelaunch() throws {
+        let original = Service(
+            name: "Codable Test",
+            url: "https://test.com",
+            focus_selector: "#input",
+            restoreTerminalStateAfterRelaunch: false
+        )
+
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(Service.self, from: data)
+
+        XCTAssertFalse(decoded.restoreTerminalStateAfterRelaunch)
+    }
     
     func testServiceDecodesWithMissingOptionalFields() throws {
         // Test backward compatibility - old JSON without new fields
@@ -137,6 +151,7 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(service.templateActionScriptSync.isEmpty)
         XCTAssertFalse(service.templatePromptInputSelectorSync)
         XCTAssertFalse(service.templateCustomCSSSync)
+        XCTAssertTrue(service.restoreTerminalStateAfterRelaunch)
         XCTAssertNil(service.activationShortcut)
     }
 }

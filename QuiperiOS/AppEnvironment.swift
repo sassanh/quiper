@@ -670,6 +670,7 @@ final class AppEnvironment: ObservableObject {
         stub.iconBase64 = nil
         stub.iconManuallyUnset = nil
         stub.preservePrompt = true
+        stub.restoreTerminalStateAfterRelaunch = true
         stub.templateActionScriptSync = [:]
         stub.templatePromptInputSelectorSync = false
         stub.templateCustomCSSSync = false

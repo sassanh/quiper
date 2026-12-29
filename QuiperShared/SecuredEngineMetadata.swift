@@ -19,6 +19,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
     var routingRules: [RoutingRule]
     var actionScripts: [UUID: String]
     var preservePrompt: Bool
+    var restoreTerminalStateAfterRelaunch: Bool = true
     var templateActionScriptSync: [UUID: Bool]
     var templatePromptInputSelectorSync: Bool
     var templateCustomCSSSync: Bool
@@ -33,7 +34,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
         case legacyActivationShortcut = "activationShortcut"
         #endif
         case customCSS, routingRules, actionScripts
-        case preservePrompt, templateActionScriptSync
+        case preservePrompt, restoreTerminalStateAfterRelaunch, templateActionScriptSync
         case templatePromptInputSelectorSync, templateCustomCSSSync
         case lockOnSwitchAway, lockAfterInactivity, autoLockInactivityTimeout
         case externalLinkHandler
@@ -53,6 +54,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
         self.routingRules = service.routingRules
         self.actionScripts = service.actionScripts
         self.preservePrompt = service.preservePrompt
+        self.restoreTerminalStateAfterRelaunch = service.restoreTerminalStateAfterRelaunch
         self.templateActionScriptSync = service.templateActionScriptSync
         self.templatePromptInputSelectorSync = service.templatePromptInputSelectorSync
         self.templateCustomCSSSync = service.templateCustomCSSSync
@@ -94,6 +96,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
         routingRules = try container.decodeIfPresent([RoutingRule].self, forKey: .routingRules) ?? []
         actionScripts = try container.decodeIfPresent([UUID: String].self, forKey: .actionScripts) ?? [:]
         preservePrompt = try container.decodeIfPresent(Bool.self, forKey: .preservePrompt) ?? true
+        restoreTerminalStateAfterRelaunch = try container.decodeIfPresent(Bool.self, forKey: .restoreTerminalStateAfterRelaunch) ?? true
         templateActionScriptSync = try container.decodeIfPresent([UUID: Bool].self, forKey: .templateActionScriptSync) ?? [:]
         templatePromptInputSelectorSync = try container.decodeIfPresent(Bool.self, forKey: .templatePromptInputSelectorSync) ?? false
         templateCustomCSSSync = try container.decodeIfPresent(Bool.self, forKey: .templateCustomCSSSync) ?? false
@@ -117,6 +120,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
         service.routingRules = routingRules
         service.actionScripts = actionScripts
         service.preservePrompt = preservePrompt
+        service.restoreTerminalStateAfterRelaunch = restoreTerminalStateAfterRelaunch
         service.templateActionScriptSync = templateActionScriptSync
         service.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         service.templateCustomCSSSync = templateCustomCSSSync

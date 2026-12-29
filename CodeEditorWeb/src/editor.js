@@ -163,6 +163,8 @@ function supportForLanguage(language) {
       return cssSupport;
     case "cssSelector":
       return selectorSupport;
+    case "plainText":
+      return [];
     default:
       return javascriptSupport;
   }

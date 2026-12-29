@@ -147,6 +147,7 @@ class Settings: ObservableObject {
     static let shared = Settings()
     static let defaultPromptHistoryLimit = 10
     static let promptHistoryLimitRange = 1...50
+    static let defaultGhosttyConfigSync = true
 
     static func clampedPromptHistoryLimit(_ value: Int) -> Int {
         min(max(value, promptHistoryLimitRange.lowerBound), promptHistoryLimitRange.upperBound)
@@ -304,6 +305,12 @@ class Settings: ObservableObject {
                 tabNavigationRingSize = clamped
                 return
             }
+            saveSettings()
+        }
+    }
+    @Published var ghosttyConfigSync: Bool = defaultGhosttyConfigSync {
+        didSet {
+            guard ghosttyConfigSync != oldValue else { return }
             saveSettings()
         }
     }
@@ -702,6 +709,7 @@ class Settings: ObservableObject {
         stub.iconBase64 = nil
         stub.iconManuallyUnset = nil
         stub.preservePrompt = true
+        stub.restoreTerminalStateAfterRelaunch = true
         stub.templateActionScriptSync = [:]
         stub.templatePromptInputSelectorSync = false
         stub.templateCustomCSSSync = false
@@ -1027,6 +1035,26 @@ class Settings: ObservableObject {
         ActionScripts.resolvedCustomCSS(for: service)
     }
 
+    func ghosttyConfig() -> String {
+        ghosttyConfigSync ? GhosttyConfigStorage.defaultConfig : GhosttyConfigStorage.loadConfig()
+    }
+
+    func setGhosttyConfigSync(_ isInSync: Bool) {
+        guard ghosttyConfigSync != isInSync else { return }
+        ghosttyConfigSync = isInSync
+        if isInSync {
+            GhosttyConfigStorage.deleteConfig()
+        } else {
+            GhosttyConfigStorage.saveConfig(GhosttyConfigStorage.defaultConfig)
+        }
+        NotificationCenter.default.post(name: .ghosttyConfigChanged, object: nil)
+    }
+
+    func saveGhosttyConfig(_ text: String) {
+        GhosttyConfigStorage.saveConfig(text)
+        NotificationCenter.default.post(name: .ghosttyConfigChanged, object: nil)
+    }
+
     func setTemplatePromptInputSelectorSync(_ isInSync: Bool, serviceID: UUID) {
         guard let serviceIndex = services.firstIndex(where: { $0.id == serviceID }),
               let defaultSelector = defaultPromptInputSelector(for: services[serviceIndex]) else {
@@ -1321,6 +1349,8 @@ class Settings: ObservableObject {
         defaultBrowserFallbackBundleIdentifier = nil
         engineSelectorDisplayMode = .auto
         sessionSelectorDisplayMode = .auto
+        ghosttyConfigSync = Self.defaultGhosttyConfigSync
+        GhosttyConfigStorage.deleteConfig()
         try? FileManager.default.removeItem(at: settingsFile)
         ActionScriptStorage.deleteAllScripts()
         CustomCSSStorage.deleteAllCSS()

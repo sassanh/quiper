@@ -309,6 +309,56 @@ struct GeneralSettingsView: View {
                     ) {
                         TabNavigationRingSizePicker()
                     }
+
+                }
+
+                SettingsSection(title: "Terminal", icon: "terminal.fill", iconColor: .blue.settingsResolved) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Ghostty Configuration")
+                                .fontWeight(.semibold)
+                            Text("Global Ghostty configuration applied to every engine's terminal. Supported keys follow Ghostty's configuration reference.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        LatestDefaultToggle(
+                            isInSync: settings.ghosttyConfigSync,
+                            syncedDescription: "This configuration follows Quiper's bundled Ghostty default and updates automatically.",
+                            customDescription: "This configuration uses your editable ghostty.conf file.",
+                            setInSync: { isInSync in
+                                settings.setGhosttyConfigSync(isInSync)
+                            }
+                        )
+
+                        CodeEditorContainer(
+                            code: Binding(
+                                get: { settings.ghosttyConfig() },
+                                set: { newValue in
+                                    guard !settings.ghosttyConfigSync else { return }
+                                    settings.saveGhosttyConfig(newValue)
+                                }
+                            ),
+                            language: .plainText,
+                            fileName: "ghostty.conf",
+                            fileURL: GhosttyConfigStorage.configURL,
+                            isReadOnly: settings.ghosttyConfigSync,
+                            openInEditor: { openGhosttyConfigInEditor() },
+                            revealInFinder: { revealGhosttyConfigInFinder() },
+                            copyFilePath: { copyGhosttyConfigPath() }
+                        )
+                        .frame(height: 300)
+
+                        Text("Disable latest default to edit this configuration.")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1, reservesSpace: true)
+                            .opacity(settings.ghosttyConfigSync ? 1 : 0)
+                            .accessibilityHidden(!settings.ghosttyConfigSync)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
 
                 SettingsSection(title: "Window Behavior", icon: "macwindow", iconColor: .indigo.settingsResolved) {
@@ -412,6 +462,18 @@ struct GeneralSettingsView: View {
         }
     }
     
+    private func openGhosttyConfigInEditor() {
+        GhosttyConfigStorage.openInDefaultEditor(contents: settings.ghosttyConfig())
+    }
+
+    private func revealGhosttyConfigInFinder() {
+        GhosttyConfigStorage.revealInFinder(contents: settings.ghosttyConfig())
+    }
+
+    private func copyGhosttyConfigPath() {
+        GhosttyConfigStorage.copyPath(contents: settings.ghosttyConfig())
+    }
+
     private var notificationPermissionStatus: String {
         switch notificationDispatcher.authorizationStatus {
         case .authorized: return "Authorized"
@@ -947,6 +1009,7 @@ struct ServiceDetailView: View {
         case css
         case security
         case webData
+        case sandbox
         case action(UUID)
     }
 
@@ -1646,6 +1709,8 @@ struct ServiceDetailView: View {
                         .tag(DetailSelection.security)
                     Label("Web Data", systemImage: "cylinder.split.1x2.fill")
                         .tag(DetailSelection.webData)
+                    Label("Sandbox", systemImage: "shippingbox.fill")
+                        .tag(DetailSelection.sandbox)
                 }
 
                 Section("Content") {
@@ -1689,6 +1754,8 @@ struct ServiceDetailView: View {
                 securityForm
             case .webData:
                 webDataForm
+            case .sandbox:
+                sandboxForm
             case .action(let id):
                 if let action = settings.customActions.first(where: { $0.id == id }) {
                     ActionScriptEditor(action: action,
@@ -2916,6 +2983,91 @@ struct ServiceDetailView: View {
     }
     
     @MainActor @ViewBuilder
+    private var sandboxForm: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Image(systemName: "shippingbox.fill")
+                    .font(.title2)
+                    .foregroundColor(.accentColor)
+                Text("Sandbox")
+                    .font(.title3)
+                    .fontWeight(.bold)
+            }
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Each engine runs in an isolated disk sandbox. Its terminal shells are confined to that sandbox.")
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    SettingsSection(
+                        title: "Terminal Sessions",
+                        icon: "terminal.fill",
+                        iconColor: .teal.settingsResolved
+                    ) {
+                        SettingsRow(
+                            title: "Restore Terminal State After Relaunch",
+                            message: "Save open terminal sessions in this engine's storage and restore their scrollback above a fresh shell when Quiper relaunches. Terminal modes and colors are reset.",
+                            icon: "clock.arrow.circlepath",
+                            iconColor: .teal.settingsResolved
+                        ) {
+                            HStack(spacing: 10) {
+                                restoreTerminalStateCard(label: "Enabled", isEnabled: true)
+                                restoreTerminalStateCard(label: "Disabled", isEnabled: false)
+                            }
+                        }
+                    }
+                }
+            }
+            .contentMargins(.trailing, 12, for: .scrollContent)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func restoreTerminalStateCard(label: String, isEnabled: Bool) -> some View {
+        let isSelected = service.restoreTerminalStateAfterRelaunch == isEnabled
+        return Button {
+            guard service.restoreTerminalStateAfterRelaunch != isEnabled else { return }
+            service.restoreTerminalStateAfterRelaunch = isEnabled
+            settings.saveSettings()
+            appController?.reloadServices()
+        } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .stroke(Color.secondary.opacity(0.4), lineWidth: 1)
+                        .frame(width: 72, height: 36)
+                    VStack(alignment: .leading, spacing: 3) {
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(isEnabled ? Color.teal.settingsResolved.opacity(0.55) : Color.secondary.opacity(0.25))
+                            .frame(width: 48, height: 3)
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(isEnabled ? Color.teal.settingsResolved.opacity(0.35) : Color.secondary.opacity(0.2))
+                            .frame(width: 36, height: 3)
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(Color.teal.settingsResolved.opacity(0.8))
+                            .frame(width: 12, height: 3)
+                    }
+                    if !isEnabled {
+                        Capsule()
+                            .fill(Color.red.opacity(0.8))
+                            .frame(width: 2, height: 38)
+                            .rotationEffect(.degrees(45))
+                    }
+                }
+                .frame(width: 88, height: 44)
+                .pickerCardStyle(isSelected: isSelected, accentColor: .teal)
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(isSelected ? .primary : .secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("RestoreTerminalState\(isEnabled ? "Enabled" : "Disabled")")
+    }
+
     private var webDataForm: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {

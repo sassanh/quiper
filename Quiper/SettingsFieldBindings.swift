@@ -327,6 +327,7 @@ extension Settings {
             defaultValue: 2,
             deduplicatesOnLoad: false
         )),
+        .init(.flag(\.ghosttyConfigSync, \.ghosttyConfigSync, Settings.defaultGhosttyConfigSync)),
         .init(.flag(\.globalEngineDigitShortcutsEnabled, \.globalEngineDigitShortcutsEnabled, false)),
         .init(.flag(\.askWhereToSaveDownloads, \.askWhereToSaveDownloads, false)),
         .init(.flag(\.blockAdsAndTrackers, \.blockAdsAndTrackers, true)),

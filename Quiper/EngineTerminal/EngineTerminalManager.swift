@@ -55,7 +55,6 @@ final class EngineTerminalManager {
     private var didInitialize = false
     private var initializationFailed = false
     private var app: ghostty_app_t?
-    private var config: ghostty_config_t?
     private var surfaces: [TabIdentifier: EngineTerminalView] = [:]
     private var titles: [TabIdentifier: String] = [:]
     private var searchStates: [TabIdentifier: TerminalSearchState] = [:]
@@ -421,7 +420,7 @@ final class EngineTerminalManager {
             return false
         }
 
-        config = managedConfig
+        ghostty_config_free(managedConfig)
         self.app = app
         ghostty_app_set_focus(app, NSApp.isActive)
 
@@ -437,24 +436,41 @@ final class EngineTerminalManager {
             name: NSApplication.didResignActiveNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(ghosttyConfigChanged),
+            name: .ghosttyConfigChanged,
+            object: nil
+        )
         return true
     }
 
     private func makeManagedConfig() -> ghostty_config_t? {
         guard let config = ghostty_config_new() else { return nil }
 
-        let url = FileManager.default.temporaryDirectory
+        let settings = Settings.shared
+        let resolvedURL = settings.ghosttyConfigSync
+            ? GhosttyConfigStorage.defaultConfigURL
+            : GhosttyConfigStorage.configURL
+        if let resolvedURL, FileManager.default.fileExists(atPath: resolvedURL.path) {
+            resolvedURL.path.withCString { ghostty_config_load_file(config, $0) }
+        }
+
+        // Quiper manages the shell command itself; a later file wins so the
+        // sandbox jail cannot be bypassed by the user's Ghostty config.
+        let overrideURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("quiper-ghostty-\(UUID().uuidString).conf")
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { try? FileManager.default.removeItem(at: overrideURL) }
 
         do {
-            try "shell-integration = none\n".write(to: url, atomically: true, encoding: .utf8)
+            try "shell-integration = none\n"
+                .write(to: overrideURL, atomically: true, encoding: .utf8)
         } catch {
             ghostty_config_free(config)
             return nil
         }
 
-        url.path.withCString { ghostty_config_load_file(config, $0) }
+        overrideURL.path.withCString { ghostty_config_load_file(config, $0) }
         ghostty_config_finalize(config)
         return config
     }
@@ -472,6 +488,12 @@ final class EngineTerminalManager {
     @objc private func applicationDidResignActive() {
         guard let app else { return }
         ghostty_app_set_focus(app, false)
+    }
+
+    @objc private func ghosttyConfigChanged() {
+        guard let app, let updatedConfig = makeManagedConfig() else { return }
+        ghostty_app_update_config(app, updatedConfig)
+        ghostty_config_free(updatedConfig)
     }
 
     // MARK: - Actions

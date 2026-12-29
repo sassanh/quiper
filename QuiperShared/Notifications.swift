@@ -13,6 +13,7 @@ extension Notification.Name {
     static let shortcutRecordingDidTriggerReserved = Notification.Name("shortcutRecordingDidTriggerReserved")
     static let webDataCleared = Notification.Name("QuiperWebDataCleared")
     static let promptHistoryLimitChanged = Notification.Name("QuiperPromptHistoryLimitChanged")
+    static let ghosttyConfigChanged = Notification.Name("QuiperGhosttyConfigChanged")
 
     /// Posted with the service ID as object whenever an engine stylesheet
     /// changes for any reason (user edit, Hide, template sync toggle).

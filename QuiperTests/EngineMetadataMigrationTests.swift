@@ -41,4 +41,84 @@ final class EngineMetadataMigrationTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("Failed to read metadata from secure storage"))
         }
     }
+
+    func testSecuredMetadataRoundTripsRestoreTerminalStateAfterRelaunch() throws {
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            restoreTerminalStateAfterRelaunch: false
+        )
+
+        let metadata = SecuredEngineMetadata(from: service)
+        let decoded = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: JSONEncoder().encode(metadata)
+        )
+        decoded.apply(to: &service)
+        XCTAssertFalse(service.restoreTerminalStateAfterRelaunch)
+
+        let data = try JSONEncoder().encode(service)
+        let decodedService = try JSONDecoder().decode(Service.self, from: data)
+        XCTAssertFalse(decodedService.restoreTerminalStateAfterRelaunch)
+    }
+
+    func testLegacySecuredMetadataDefaultsRestoreTerminalStateToEnabled() throws {
+        let json = """
+        {"url":"https://example.com","focus_selector":"#prompt"}
+        """
+        let metadata = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: Data(json.utf8)
+        )
+        XCTAssertTrue(metadata.restoreTerminalStateAfterRelaunch)
+
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            restoreTerminalStateAfterRelaunch: false
+        )
+        metadata.apply(to: &service)
+        XCTAssertTrue(service.restoreTerminalStateAfterRelaunch)
+    }
+
+    func testSecuredMetadataIsAuthoritativeOverOuterRestoreTerminalState() throws {
+        let json = """
+        {"url":"https://example.com","focus_selector":"#prompt","preservePrompt":true,"restoreTerminalStateAfterRelaunch":false}
+        """
+        let metadata = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: Data(json.utf8)
+        )
+
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            restoreTerminalStateAfterRelaunch: true
+        )
+        metadata.apply(to: &service)
+        XCTAssertFalse(service.restoreTerminalStateAfterRelaunch)
+    }
+
+    func testLockedExportDefaultsEncryptedRestoreTerminalState() throws {
+        let originalServices = Settings.shared.services
+        defer { Settings.shared.services = originalServices }
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            restoreTerminalStateAfterRelaunch: false
+        )
+        service.isEncrypted = true
+        service.hasMigratedMetadata = true
+        Settings.shared.services = [service]
+
+        let exported = Settings.shared.makePersistedSettings(
+            secureChoice: .keepLocked,
+            decryptedEngines: []
+        )
+        XCTAssertEqual(exported.services.first?.restoreTerminalStateAfterRelaunch, true)
+    }
 }

@@ -12,6 +12,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
     var iconBase64: String?
     var iconManuallyUnset: Bool?
     var preservePrompt: Bool
+    var restoreTerminalStateAfterRelaunch: Bool = true
     var templateActionScriptSync: [UUID: Bool]
     var templatePromptInputSelectorSync: Bool
     var templateCustomCSSSync: Bool
@@ -22,7 +23,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case url, engineType, pinnedTabURLs, focusSelector, actionScripts
         case customCSS, routingRules, iconBase64, iconManuallyUnset
-        case preservePrompt, templateActionScriptSync
+        case preservePrompt, restoreTerminalStateAfterRelaunch, templateActionScriptSync
         case templatePromptInputSelectorSync, templateCustomCSSSync
         case lockOnSwitchAway, lockAfterInactivity, autoLockInactivityTimeout
     }
@@ -42,6 +43,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         iconBase64 = try container.decodeIfPresent(String.self, forKey: .iconBase64)
         iconManuallyUnset = try container.decodeIfPresent(Bool.self, forKey: .iconManuallyUnset)
         preservePrompt = try container.decodeIfPresent(Bool.self, forKey: .preservePrompt) ?? true
+        restoreTerminalStateAfterRelaunch = try container.decodeIfPresent(Bool.self, forKey: .restoreTerminalStateAfterRelaunch) ?? true
         templateActionScriptSync = try container.decodeIfPresent([UUID: Bool].self, forKey: .templateActionScriptSync) ?? [:]
         templatePromptInputSelectorSync = try container.decodeIfPresent(Bool.self, forKey: .templatePromptInputSelectorSync) ?? false
         templateCustomCSSSync = try container.decodeIfPresent(Bool.self, forKey: .templateCustomCSSSync) ?? false
@@ -61,6 +63,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         iconBase64 = service.iconBase64
         iconManuallyUnset = service.iconManuallyUnset
         preservePrompt = service.preservePrompt
+        restoreTerminalStateAfterRelaunch = service.restoreTerminalStateAfterRelaunch
         templateActionScriptSync = service.templateActionScriptSync
         templatePromptInputSelectorSync = service.templatePromptInputSelectorSync
         templateCustomCSSSync = service.templateCustomCSSSync
@@ -83,6 +86,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         service.iconBase64 = iconBase64
         service.iconManuallyUnset = iconManuallyUnset
         service.preservePrompt = preservePrompt
+        service.restoreTerminalStateAfterRelaunch = restoreTerminalStateAfterRelaunch
         service.templateActionScriptSync = templateActionScriptSync
         service.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         service.templateCustomCSSSync = templateCustomCSSSync
