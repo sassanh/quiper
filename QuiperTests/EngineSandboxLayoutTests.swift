@@ -50,6 +50,16 @@ struct EngineSandboxLayoutTests {
         #expect(EngineSandboxLayout.canonicalPath(of: "/private/tmp") == "/private/tmp")
     }
 
+    @Test func canonicalPath_JoinsMissingComponentsWithoutDoublingTheRootSlash() {
+        let missingRoot = "/QuiperMissing-\(UUID().uuidString)"
+        let missingChild = missingRoot + "/Allowed"
+        #expect(EngineSandboxLayout.canonicalPath(of: missingRoot) == missingRoot)
+        #expect(EngineSandboxLayout.canonicalPath(of: missingChild) == missingChild)
+
+        let missingTemporary = "/tmp/quiper-missing-\(UUID().uuidString)/child"
+        #expect(EngineSandboxLayout.canonicalPath(of: missingTemporary) == "/private" + missingTemporary)
+    }
+
     @Test func createDirectories_CreatesTheWholeTree() throws {
         let scratch = try EngineSandboxTestSupport.makeEngineDirectory()
         defer { try? FileManager.default.removeItem(at: scratch.base) }
@@ -102,6 +112,17 @@ struct EngineSandboxEnvironmentTests {
         #expect(variables["LOGNAME"] == "tester")
         #expect(variables["SHELL"] == "/bin/zsh")
         #expect(variables["PATH"] == "\(layout.binURL.path):/opt/custom/bin:/usr/bin:/bin")
+        #expect(variables[EngineSandboxAppVersion.environmentVariableName] == nil)
+
+        let withVersion = EngineSandboxEnvironment.variables(
+            layout: layout,
+            userName: "tester",
+            shellPath: "/bin/zsh",
+            carryingOver: [:],
+            appVersion: "9.8.7 (45)",
+            hostPathEntries: ["/usr/bin", "/bin"]
+        )
+        #expect(withVersion[EngineSandboxAppVersion.environmentVariableName] == "9.8.7 (45)")
     }
 
     @Test func environment_CarriesTheTerminalVariablesAndDropsTheHosts() throws {

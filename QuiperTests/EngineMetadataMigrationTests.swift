@@ -172,16 +172,105 @@ final class EngineMetadataMigrationTests: XCTestCase {
         XCTAssertEqual(service.sandboxOutbound, .localhostOnly)
     }
 
+    func testSecuredMetadataRoundTripsSandboxFileAccess() throws {
+        let configuration = EngineSandboxFileAccessConfiguration(entries: [
+            .readData: .independent(
+                EngineSandboxFileTree(
+                    rules: [
+                        EngineSandboxFileRule(
+                            path: "/Users",
+                            children: [EngineSandboxFileRule(path: "/Users/shared")]
+                        )
+                    ]
+                )
+            ),
+            .writeData: .following(.readData)
+        ])
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            sandboxFileAccess: configuration
+        )
+
+        let metadata = SecuredEngineMetadata(from: service)
+        let decoded = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: JSONEncoder().encode(metadata)
+        )
+        service.sandboxFileAccess = EngineSandboxFileAccessConfiguration()
+        decoded.apply(to: &service)
+        XCTAssertEqual(service.sandboxFileAccess, configuration)
+
+        let data = try JSONEncoder().encode(service)
+        let decodedService = try JSONDecoder().decode(Service.self, from: data)
+        XCTAssertEqual(decodedService.sandboxFileAccess, configuration)
+    }
+
+    func testLegacySecuredMetadataDefaultsSandboxFileAccessToEmptyOverrides() throws {
+        let json = """
+        {"url":"https://example.com","focus_selector":"#prompt"}
+        """
+        let metadata = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: Data(json.utf8)
+        )
+        XCTAssertTrue(metadata.sandboxFileAccess.isEmpty)
+
+        let configuration = EngineSandboxFileAccessConfiguration(entries: [
+            .readData: .independent(
+                EngineSandboxFileTree(rules: [EngineSandboxFileRule(path: "/custom")])
+            )
+        ])
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt",
+            sandboxFileAccess: configuration
+        )
+        metadata.apply(to: &service)
+        XCTAssertTrue(service.sandboxFileAccess.isEmpty)
+    }
+
+    func testSecuredMetadataSandboxFileAccessIsAuthoritativeOverOuterService() throws {
+        let json = """
+        {"url":"https://example.com","focus_selector":"#prompt","preservePrompt":true,"sandboxFileAccess":{"file-read-data":{"rules":[{"path":"/custom"}]},"file-write-data":{"follows":"file-read-data"}}}
+        """
+        let metadata = try JSONDecoder().decode(
+            SecuredEngineMetadata.self,
+            from: Data(json.utf8)
+        )
+
+        var service = Service(
+            name: "Secure Engine",
+            url: "https://example.com",
+            focus_selector: "#prompt"
+        )
+        metadata.apply(to: &service)
+        XCTAssertEqual(service.sandboxFileAccess.entries.count, 2)
+        XCTAssertEqual(
+            service.sandboxFileAccess.entries[.readData],
+            .independent(EngineSandboxFileTree(rules: [EngineSandboxFileRule(path: "/custom")]))
+        )
+        XCTAssertEqual(service.sandboxFileAccess.entries[.writeData], .following(.readData))
+    }
+
     func testLockedExportDefaultsEncryptedRestoreTerminalState() throws {
         let originalServices = Settings.shared.services
         defer { Settings.shared.services = originalServices }
+        let configuration = EngineSandboxFileAccessConfiguration(entries: [
+            .readData: .independent(
+                EngineSandboxFileTree(rules: [EngineSandboxFileRule(path: "/custom")])
+            )
+        ])
         var service = Service(
             name: "Secure Engine",
             url: "https://example.com",
             focus_selector: "#prompt",
             restoreTerminalStateAfterRelaunch: false,
             sandboxInbound: .any,
-            sandboxOutbound: .none
+            sandboxOutbound: .none,
+            sandboxFileAccess: configuration
         )
         service.isEncrypted = true
         service.hasMigratedMetadata = true
@@ -194,5 +283,6 @@ final class EngineMetadataMigrationTests: XCTestCase {
         XCTAssertEqual(exported.services.first?.restoreTerminalStateAfterRelaunch, true)
         XCTAssertEqual(exported.services.first?.sandboxInbound, EngineSandboxInbound.none)
         XCTAssertEqual(exported.services.first?.sandboxOutbound, .anyIP)
+        XCTAssertTrue(exported.services.first?.sandboxFileAccess.isEmpty == true)
     }
 }

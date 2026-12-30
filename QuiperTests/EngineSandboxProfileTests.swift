@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import Quiper
 
-/// Covers the Seatbelt profile the engine shell runs under: a write-jail on
-/// the sandbox root and the independent inbound and outbound IP scopes.
+/// Covers the Seatbelt profile the engine shell runs under: the combined
+/// filesystem rules and the independent inbound and outbound IP scopes.
 @MainActor
 struct EngineSandboxProfileTests {
 
@@ -22,16 +22,26 @@ struct EngineSandboxProfileTests {
         )
     }
 
-    @Test func profile_DeniesWritesAndAllowsOnlyTheSandboxTheTempDirectoryAndDevices() {
+    @Test func profile_DeniesOperationsThenAllowsDefaultReadAndWriteBaselines() {
         let profile = text(outbound: .anyIP)
+        let lines = profile.split(separator: "\n").map(String.init)
 
-        #expect(profile.contains("(version 1)"))
-        #expect(profile.contains("(deny file-write*)"))
-        let allowLines = profile.split(separator: "\n").filter { $0.contains("(allow file-write*") }
-        #expect(allowLines.count == 1)
-        for allowedPath in [layout.rootURL.path, userTemporaryDirectory, "/dev"] {
-            #expect(profile.contains("(subpath \"\(allowedPath)\")"))
+        #expect(lines.contains("(version 1)"))
+        #expect(lines.contains("(deny file-read-data)"))
+        #expect(lines.contains("(deny file-write-data)"))
+        #expect(lines.contains("(deny file-write*)"))
+        for allowedPath in [layout.rootURL.path, userTemporaryDirectory] {
+            #expect(
+                lines.contains("(allow file-read-data (subpath \"\(allowedPath)\"))")
+            )
+            #expect(
+                lines.contains("(allow file-write-data (subpath \"\(allowedPath)\"))")
+            )
         }
+        #expect(lines.contains("(allow file-write-data (literal \"/dev/null\"))"))
+        #expect(lines.contains("(allow file-write-data (literal \"/dev/tty\"))"))
+        #expect(lines.contains("(allow file-write-data (subpath \"/dev/fd\"))"))
+        #expect(!lines.contains("(allow file-write-data (subpath \"/dev\"))"))
         // A sibling with the same prefix is not inside the root.
         #expect(!profile.contains("(subpath \"\(layout.rootURL.path)x\")"))
     }
@@ -107,7 +117,8 @@ struct EngineSandboxProfileTests {
             userTemporaryDirectory: ""
         )
 
-        #expect(profile.contains("(subpath \"\(layout.rootURL.path)\")"))
+        #expect(profile.contains("(allow file-read-data (subpath \"\(layout.rootURL.path)\"))"))
+        #expect(profile.contains("(allow file-write-data (subpath \"\(layout.rootURL.path)\"))"))
         #expect(!profile.contains("(subpath \"\")"))
     }
 

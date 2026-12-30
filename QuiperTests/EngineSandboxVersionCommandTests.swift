@@ -59,4 +59,28 @@ struct EngineSandboxVersionCommandTests {
 
         #expect(EngineSandboxAppVersion.displayString(forExecutableURL: executable) == "Unknown")
     }
+
+    @Test func appVersion_PrefersTheVersionInheritedFromTheLauncher() throws {
+        let scratch = try EngineSandboxTestSupport.makeEngineDirectory()
+        defer { try? FileManager.default.removeItem(at: scratch.base) }
+        let executable = scratch.base.appendingPathComponent("Plain/QuiperEngineShell")
+        try FileManager.default.createDirectory(
+            at: executable.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data().write(to: executable)
+
+        #expect(
+            EngineSandboxAppVersion.displayString(
+                inheritedVersion: "9.8.7 (45)",
+                executableURL: executable
+            ) == "9.8.7 (45)"
+        )
+        #expect(
+            EngineSandboxAppVersion.displayString(
+                inheritedVersion: "",
+                executableURL: executable
+            ) == "Unknown"
+        )
+    }
 }

@@ -2977,6 +2977,16 @@ struct ServiceDetailView: View {
         EncryptedVolumeManager.shared.getMountPointURL(for: service.id).path
     }
 
+    private var sandboxFileDefaults: EngineSandboxFileAccessDefaults {
+        let layout = EngineSandboxLayout.layout(
+            in: EncryptedVolumeManager.shared.getMountPointURL(for: service.id)
+        )
+        return EngineSandboxFileAccessDefaults(
+            sandboxRoot: EngineSandboxLayout.canonicalPath(of: layout.rootURL.path),
+            userTemporaryDirectory: EngineSandboxUserTemporaryDirectory.path()
+        )
+    }
+
     @MainActor
     private var isWebDataLocked: Bool {
         service.isEncrypted && !EncryptedVolumeManager.shared.isUnlocked(for: service.id)
@@ -2993,6 +3003,15 @@ struct ServiceDetailView: View {
                     .font(.title3)
                     .fontWeight(.bold)
             }
+
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("Changes apply to newly opened terminal sessions.")
+                    .font(.caption)
+            }
+            .foregroundColor(.orange.opacity(0.85))
+            .padding(.horizontal, 4)
 
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -3052,18 +3071,16 @@ struct ServiceDetailView: View {
                             }
                         }
 
-                        SettingsDivider()
-
-                        HStack(spacing: 5) {
-                            Image(systemName: "exclamationmark.circle")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("Changes apply to newly opened terminal sessions.")
-                                .font(.caption)
-                        }
-                        .foregroundColor(.orange.opacity(0.85))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
                     }
+
+                    SandboxFileAccessSettingsView(
+                        configuration: $service.sandboxFileAccess,
+                        defaults: sandboxFileDefaults,
+                        onChange: {
+                            settings.saveSettings()
+                            appController?.reloadServices()
+                        }
+                    )
                 }
             }
             .contentMargins(.trailing, 12, for: .scrollContent)

@@ -9,6 +9,7 @@
 - **Configure Ghostty Globally**: A new **Terminal** section in General Settings edits a global `ghostty.conf` in Quiper's data folder, with a bundled latest-default template and live reload for open terminals.
 - **Choose Which Engines Restore Terminal Sessions**: Each engine's new **Sandbox** tab lets you turn restoring open terminal sessions after relaunch on or off for that engine.
 - **Control Each Engine's Sandbox Network Access**: Each engine's **Sandbox** tab now sets whether its terminal processes accept incoming connections and whether they reach any address, only this Mac, or no IP addresses at all, while Unix sockets stay available. Changes apply to newly opened terminal sessions.
+- **Configure Each Engine's Sandbox File Access**: Each engine's **Sandbox** tab now gives every filesystem and execution operation its own editable allow/disallow path tree, lets operations follow another tab's read-only tree, and starts with editable baseline rules for reading system files, writing inside the sandbox, and using temporary files. Changes apply to newly opened terminal sessions.
 
 ### Fixed
 

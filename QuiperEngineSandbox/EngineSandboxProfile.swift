@@ -15,39 +15,40 @@ enum EngineSandboxUserTemporaryDirectory {
 
 /// Renders the Seatbelt profile the engine shell helper runs under.
 ///
-/// The profile is a write-jail: reads of the Mac stay open so the shell can
-/// run Homebrew, Xcode, and inspect a project; writes go to the engine's
-/// sandbox root, the user's temporary directory, and the devices every
-/// process needs. Inbound and outbound IP scopes are chosen per engine. The
-/// inbound deny is scoped to IP so unix sockets stay open for IPC such as
-/// ssh-agent, gpg-agent, and tmux; a bare `(deny network-bind)` would take
-/// those down with it. The same scoping applies to localhost-only outbound:
-/// unix-socket `connect()` counts as outbound, so the deny names remote IPs
-/// and leaves unix sockets reachable. The profile is inherited across fork
-/// and exec, so it covers the whole process tree.
-enum EngineSandboxProfile {
-    /// Devices a process writes to directly. Everything else outside the
-    /// allowed directories is read-only.
-    private static let writableDeviceSubpaths = ["/dev"]
-
+/// Filesystem and execution operations come from the engine's editable
+/// allow/disallow rule trees, each compiled as a deny-all root followed by
+/// ordered allow and deny exceptions. Inbound and outbound IP scopes are
+/// chosen per engine. The inbound deny is scoped to IP so unix sockets stay
+/// open for IPC such as ssh-agent, gpg-agent, and tmux; a bare
+/// `(deny network-bind)` would take those down with it. The same scoping
+/// applies to localhost-only outbound: unix-socket `connect()` counts as
+/// outbound, so the deny names remote IPs and leaves unix sockets reachable.
+/// The profile is inherited across fork and exec, so it covers the whole
+/// process tree.
+nonisolated enum EngineSandboxProfile {
     static func text(
         layout: EngineSandboxLayout,
         inbound: EngineSandboxInbound,
         outbound: EngineSandboxOutbound,
-        userTemporaryDirectory: String
+        userTemporaryDirectory: String,
+        fileAccess: EngineSandboxFileAccessConfiguration = EngineSandboxFileAccessConfiguration(),
+        helperExecutablePath: String? = nil
     ) -> String {
-        var writableSubpaths = [layout.rootURL.path]
-        if !userTemporaryDirectory.isEmpty {
-            writableSubpaths.append(userTemporaryDirectory)
-        }
-        writableSubpaths += writableDeviceSubpaths
         var lines: [String] = [
             "(version 1)",
             "(allow default)",
-            "; Write-jail: everything outside the allowed directories is read-only.",
+            "; Unlisted write filters stay closed; the operation trees allow selected writes.",
             "(deny file-write*)",
-            "(allow file-write* \(writableSubpaths.map { "(subpath \(quoted($0)))" }.joined(separator: " ")))"
+            "; Filesystem and execution operations are allowed only by their rule trees."
         ]
+        lines.append(
+            contentsOf: EngineSandboxFilePolicyCompiler.render(
+                layout: layout,
+                fileAccess: fileAccess,
+                userTemporaryDirectory: userTemporaryDirectory,
+                helperExecutablePath: helperExecutablePath
+            )
+        )
         switch inbound {
         case .none:
             lines.append("; Nothing in the jail is a server: no listening or incoming IP sockets.")

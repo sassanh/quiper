@@ -15,6 +15,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
     var restoreTerminalStateAfterRelaunch: Bool = true
     var sandboxInbound: EngineSandboxInbound = .none
     var sandboxOutbound: EngineSandboxOutbound = .anyIP
+    var sandboxFileAccess: EngineSandboxFileAccessConfiguration = EngineSandboxFileAccessConfiguration()
     var templateActionScriptSync: [UUID: Bool]
     var templatePromptInputSelectorSync: Bool
     var templateCustomCSSSync: Bool
@@ -26,7 +27,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         case url, engineType, pinnedTabURLs, focusSelector, actionScripts
         case customCSS, routingRules, iconBase64, iconManuallyUnset
         case preservePrompt, restoreTerminalStateAfterRelaunch
-        case sandboxInbound, sandboxOutbound
+        case sandboxInbound, sandboxOutbound, sandboxFileAccess
         case templateActionScriptSync
         case templatePromptInputSelectorSync, templateCustomCSSSync
         case lockOnSwitchAway, lockAfterInactivity, autoLockInactivityTimeout
@@ -50,6 +51,10 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         restoreTerminalStateAfterRelaunch = try container.decodeIfPresent(Bool.self, forKey: .restoreTerminalStateAfterRelaunch) ?? true
         sandboxInbound = try container.decodeIfPresent(EngineSandboxInbound.self, forKey: .sandboxInbound) ?? .none
         sandboxOutbound = try container.decodeIfPresent(EngineSandboxOutbound.self, forKey: .sandboxOutbound) ?? .anyIP
+        sandboxFileAccess = (try? container.decodeIfPresent(
+            EngineSandboxFileAccessConfiguration.self,
+            forKey: .sandboxFileAccess
+        )) ?? EngineSandboxFileAccessConfiguration()
         templateActionScriptSync = try container.decodeIfPresent([UUID: Bool].self, forKey: .templateActionScriptSync) ?? [:]
         templatePromptInputSelectorSync = try container.decodeIfPresent(Bool.self, forKey: .templatePromptInputSelectorSync) ?? false
         templateCustomCSSSync = try container.decodeIfPresent(Bool.self, forKey: .templateCustomCSSSync) ?? false
@@ -72,6 +77,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         restoreTerminalStateAfterRelaunch = service.restoreTerminalStateAfterRelaunch
         sandboxInbound = service.sandboxInbound
         sandboxOutbound = service.sandboxOutbound
+        sandboxFileAccess = service.sandboxFileAccess
         templateActionScriptSync = service.templateActionScriptSync
         templatePromptInputSelectorSync = service.templatePromptInputSelectorSync
         templateCustomCSSSync = service.templateCustomCSSSync
@@ -97,6 +103,7 @@ struct IOSSecuredEngineMetadata: Codable, Equatable {
         service.restoreTerminalStateAfterRelaunch = restoreTerminalStateAfterRelaunch
         service.sandboxInbound = sandboxInbound
         service.sandboxOutbound = sandboxOutbound
+        service.sandboxFileAccess = sandboxFileAccess
         service.templateActionScriptSync = templateActionScriptSync
         service.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         service.templateCustomCSSSync = templateCustomCSSSync

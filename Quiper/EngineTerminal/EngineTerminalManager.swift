@@ -252,11 +252,21 @@ final class EngineTerminalManager {
         let view = EngineTerminalView(tabIdentifier: tab)
         view.frame = frame
 
+        let fileAccessJSON: String
+        do {
+            fileAccessJSON = try service.sandboxFileAccess.jsonString()
+        } catch {
+            NSLog("[Quiper] Terminal: could not encode file access configuration: %@", error.localizedDescription)
+            NSSound.beep()
+            return nil
+        }
+
         let command = shellQuotedCommand(
             executable: helperURL.path,
             engineDirectory: engineDirectory.path,
             inbound: service.sandboxInbound,
-            outbound: service.sandboxOutbound
+            outbound: service.sandboxOutbound,
+            fileAccessJSON: fileAccessJSON
         )
         // Create the surface before the view joins the window: Ghostty makes
         // the host view layer-hosting by assigning its own Metal layer, which
@@ -318,13 +328,15 @@ final class EngineTerminalManager {
         executable: String,
         engineDirectory: String,
         inbound: EngineSandboxInbound,
-        outbound: EngineSandboxOutbound
+        outbound: EngineSandboxOutbound,
+        fileAccessJSON: String
     ) -> String {
         [
             executable,
             "--engine-directory", engineDirectory,
             "--inbound", inbound.rawValue,
-            "--outbound", outbound.rawValue
+            "--outbound", outbound.rawValue,
+            "--filesystem-policy", fileAccessJSON
         ]
         .map(shellQuote)
         .joined(separator: " ")

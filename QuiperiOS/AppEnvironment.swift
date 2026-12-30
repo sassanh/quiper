@@ -673,6 +673,7 @@ final class AppEnvironment: ObservableObject {
         stub.restoreTerminalStateAfterRelaunch = true
         stub.sandboxInbound = .none
         stub.sandboxOutbound = .anyIP
+        stub.sandboxFileAccess = EngineSandboxFileAccessConfiguration()
         stub.templateActionScriptSync = [:]
         stub.templatePromptInputSelectorSync = false
         stub.templateCustomCSSSync = false

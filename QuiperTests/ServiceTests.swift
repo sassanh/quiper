@@ -147,6 +147,38 @@ final class ServiceTests: XCTestCase {
         XCTAssertEqual(decoded.sandboxOutbound, .none)
     }
     
+    func testServiceCodableWithSandboxFileAccess() throws {
+        let configuration = EngineSandboxFileAccessConfiguration(entries: [
+            .readData: .independent(
+                EngineSandboxFileTree(rules: [EngineSandboxFileRule(path: "/Users/shared")])
+            ),
+            .writeData: .following(.readData)
+        ])
+        let original = Service(
+            name: "Codable Test",
+            url: "https://test.com",
+            focus_selector: "#input",
+            sandboxFileAccess: configuration
+        )
+
+        let data = try JSONEncoder().encode(original)
+        let json = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(json.contains("\"sandboxFileAccess\""))
+        let decoded = try JSONDecoder().decode(Service.self, from: data)
+        XCTAssertEqual(decoded.sandboxFileAccess, configuration)
+
+        let defaultService = Service(
+            name: "Default Test",
+            url: "https://test.com",
+            focus_selector: "#input"
+        )
+        let defaultJSON = String(
+            decoding: try JSONEncoder().encode(defaultService),
+            as: UTF8.self
+        )
+        XCTAssertFalse(defaultJSON.contains("\"sandboxFileAccess\""))
+    }
+
     func testServiceDecodesWithMissingOptionalFields() throws {
         // Test backward compatibility - old JSON without new fields
         let json = """
@@ -170,6 +202,7 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(service.restoreTerminalStateAfterRelaunch)
         XCTAssertEqual(service.sandboxInbound, .none)
         XCTAssertEqual(service.sandboxOutbound, .anyIP)
+        XCTAssertTrue(service.sandboxFileAccess.isEmpty)
         XCTAssertNil(service.activationShortcut)
     }
 }

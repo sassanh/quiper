@@ -58,6 +58,42 @@ struct IOSSecurityTests {
         #expect(metadata.sandboxOutbound == .anyIP)
     }
 
+    @Test func secureProfilePreservesSandboxFileAccess() throws {
+        var service = makeSensitiveService()
+        let configuration = EngineSandboxFileAccessConfiguration(entries: [
+            .readData: .independent(
+                EngineSandboxFileTree(
+                    rules: [
+                        EngineSandboxFileRule(
+                            path: "/Users",
+                            children: [EngineSandboxFileRule(path: "/Users/shared")]
+                        )
+                    ]
+                )
+            ),
+            .writeData: .following(.readData)
+        ])
+        service.sandboxFileAccess = configuration
+        let state = PersistedTabState(activeServiceID: service.id)
+        let profile = IOSSecuredEngineProfile(service: service, state: state, includeTabState: false)
+        let decoded = try JSONDecoder().decode(
+            IOSSecuredEngineProfile.self,
+            from: JSONEncoder().encode(profile)
+        )
+
+        #expect(decoded.metadata.sandboxFileAccess == configuration)
+        let applied = decoded.metadata.applying(to: Service(name: "Restored", url: "", focus_selector: ""))
+        #expect(applied.sandboxFileAccess == configuration)
+    }
+
+    @Test func legacySecureProfileDefaultsSandboxFileAccessToEmptyOverrides() throws {
+        let metadata = try JSONDecoder().decode(
+            IOSSecuredEngineMetadata.self,
+            from: Data("{}".utf8)
+        )
+        #expect(metadata.sandboxFileAccess.isEmpty)
+    }
+
     @Test func encryptedProfileRoundTripsAndRejectsWrongKeyAndTampering() throws {
         let fixture = try SecurityFixture()
         defer { fixture.remove() }
@@ -118,7 +154,15 @@ struct IOSSecurityTests {
     @Test func protectingEngineRemovesSensitiveFieldsFromSharedSettingsAndLockScrubsMemory() async throws {
         let fixture = try SecurityFixture()
         defer { fixture.remove() }
-        let service = makeSensitiveService()
+        var service = makeSensitiveService()
+        let fileAccess = EngineSandboxFileAccessConfiguration(entries: [
+            .readData: .independent(
+                EngineSandboxFileTree(
+                    rules: [EngineSandboxFileRule(path: "/Users/shared-sandbox-secret-9274")]
+                )
+            )
+        ])
+        service.sandboxFileAccess = fileAccess
         try fixture.writeSettings(service: service)
         let environment = fixture.makeEnvironment()
 
@@ -130,6 +174,7 @@ struct IOSSecurityTests {
         for secret in sensitiveStrings {
             #expect(!plaintext.contains(secret))
         }
+        #expect(!plaintext.contains("shared-sandbox-secret-9274"))
         #expect(plaintext.contains(service.name))
 
         environment.services[0].url = "https://private.example/unlocked-edit-9274"
@@ -144,6 +189,7 @@ struct IOSSecurityTests {
         environment.lockService(service.id)
         #expect(environment.isServiceLocked(service.id))
         #expect(environment.services.first?.url.isEmpty == true)
+        #expect(environment.services.first?.sandboxFileAccess.isEmpty == true)
         #expect(environment.persistedTabState.openTabs[service.id] == nil)
         #expect(environment.persistedTabState.tabTitles[service.id] == nil)
         #expect(environment.persistedTabState.tabInputs[service.id] == nil)
@@ -154,6 +200,7 @@ struct IOSSecurityTests {
         #expect(!environment.isServiceLocked(service.id))
         #expect(environment.services.first?.url == sensitiveURL)
         #expect(environment.services.first?.customCSS == sensitiveCSS)
+        #expect(environment.services.first?.sandboxFileAccess == fileAccess)
         #expect(environment.persistedTabState.tabInputs[service.id]?[2]?.text == sensitiveDraft)
         #expect(environment.persistedTabState.tabPromptHistories[service.id]?[2]?.first?.text == sensitivePrompt)
     }

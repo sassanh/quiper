@@ -22,6 +22,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
     var restoreTerminalStateAfterRelaunch: Bool = true
     var sandboxInbound: EngineSandboxInbound = .none
     var sandboxOutbound: EngineSandboxOutbound = .anyIP
+    var sandboxFileAccess: EngineSandboxFileAccessConfiguration = EngineSandboxFileAccessConfiguration()
     var templateActionScriptSync: [UUID: Bool]
     var templatePromptInputSelectorSync: Bool
     var templateCustomCSSSync: Bool
@@ -37,7 +38,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
         #endif
         case customCSS, routingRules, actionScripts
         case preservePrompt, restoreTerminalStateAfterRelaunch
-        case sandboxInbound, sandboxOutbound
+        case sandboxInbound, sandboxOutbound, sandboxFileAccess
         case templateActionScriptSync
         case templatePromptInputSelectorSync, templateCustomCSSSync
         case lockOnSwitchAway, lockAfterInactivity, autoLockInactivityTimeout
@@ -61,6 +62,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
         self.restoreTerminalStateAfterRelaunch = service.restoreTerminalStateAfterRelaunch
         self.sandboxInbound = service.sandboxInbound
         self.sandboxOutbound = service.sandboxOutbound
+        self.sandboxFileAccess = service.sandboxFileAccess
         self.templateActionScriptSync = service.templateActionScriptSync
         self.templatePromptInputSelectorSync = service.templatePromptInputSelectorSync
         self.templateCustomCSSSync = service.templateCustomCSSSync
@@ -105,6 +107,10 @@ struct SecuredEngineMetadata: Codable, Equatable {
         restoreTerminalStateAfterRelaunch = try container.decodeIfPresent(Bool.self, forKey: .restoreTerminalStateAfterRelaunch) ?? true
         sandboxInbound = try container.decodeIfPresent(EngineSandboxInbound.self, forKey: .sandboxInbound) ?? .none
         sandboxOutbound = try container.decodeIfPresent(EngineSandboxOutbound.self, forKey: .sandboxOutbound) ?? .anyIP
+        sandboxFileAccess = (try? container.decodeIfPresent(
+            EngineSandboxFileAccessConfiguration.self,
+            forKey: .sandboxFileAccess
+        )) ?? EngineSandboxFileAccessConfiguration()
         templateActionScriptSync = try container.decodeIfPresent([UUID: Bool].self, forKey: .templateActionScriptSync) ?? [:]
         templatePromptInputSelectorSync = try container.decodeIfPresent(Bool.self, forKey: .templatePromptInputSelectorSync) ?? false
         templateCustomCSSSync = try container.decodeIfPresent(Bool.self, forKey: .templateCustomCSSSync) ?? false
@@ -131,6 +137,7 @@ struct SecuredEngineMetadata: Codable, Equatable {
         service.restoreTerminalStateAfterRelaunch = restoreTerminalStateAfterRelaunch
         service.sandboxInbound = sandboxInbound
         service.sandboxOutbound = sandboxOutbound
+        service.sandboxFileAccess = sandboxFileAccess
         service.templateActionScriptSync = templateActionScriptSync
         service.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         service.templateCustomCSSSync = templateCustomCSSSync

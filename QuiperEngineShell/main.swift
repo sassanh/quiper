@@ -1,12 +1,12 @@
 import Foundation
 
-/// Launches an engine's shell inside its Seatbelt write-jail.
+/// Launches an engine's shell inside its Seatbelt sandbox.
 ///
 /// Quiper's terminal surface does not spawn the user's shell directly: it
 /// spawns this helper, which creates the engine's sandbox layout, applies the
-/// write-jail profile, points `HOME`, `TMPDIR`, and `PATH` into the sandbox,
-/// and execs the shell. The helper process becomes the shell, so the PTY
-/// child is one process and the profile covers everything it forks.
+/// filesystem and network profile, points `HOME`, `TMPDIR`, and `PATH` into
+/// the sandbox, and execs the shell. The helper process becomes the shell, so
+/// the PTY child is one process and the profile covers everything it forks.
 ///
 /// The same binary is also every engine helper command: each command name in
 /// `sandbox/bin` is a symlink back to this executable, and the invocation
@@ -18,6 +18,7 @@ usage: QuiperEngineShell --engine-directory <path> [options]
 options:
   --inbound none|any             Inbound network scope (default: none)
   --outbound none|localhost|any  Outbound network scope (default: any)
+  --filesystem-policy <json>     File access overrides (default: built-in baseline)
   --shell <path>                 Shell to launch (default: your login shell)
   --print-profile                Print the Seatbelt profile and exit
 """
@@ -91,6 +92,7 @@ private func run() -> Int32 {
     var engineDirectoryPath: String?
     var inbound = EngineSandboxInbound.none
     var outbound = EngineSandboxOutbound.anyIP
+    var fileAccess = EngineSandboxFileAccessConfiguration()
     var shellPath: String?
     var printsProfileOnly = false
 
@@ -116,6 +118,22 @@ private func run() -> Int32 {
             }
             arguments.removeFirst()
             outbound = parsed
+        case "--filesystem-policy":
+            guard let value = arguments.first else {
+                fail("--filesystem-policy needs a JSON configuration\n\(usageText)", code: ExitCode.usage)
+            }
+            arguments.removeFirst()
+            do {
+                fileAccess = try JSONDecoder().decode(
+                    EngineSandboxFileAccessConfiguration.self,
+                    from: Data(value.utf8)
+                )
+            } catch {
+                fail(
+                    "--filesystem-policy is not a valid file access configuration: \(error.localizedDescription)",
+                    code: ExitCode.usage
+                )
+            }
         case "--shell":
             guard let value = arguments.first else {
                 fail("--shell needs a path\n\(usageText)", code: ExitCode.usage)
@@ -141,7 +159,9 @@ private func run() -> Int32 {
         layout: layout,
         inbound: inbound,
         outbound: outbound,
-        userTemporaryDirectory: EngineSandboxUserTemporaryDirectory.path()
+        userTemporaryDirectory: EngineSandboxUserTemporaryDirectory.path(),
+        fileAccess: fileAccess,
+        helperExecutablePath: EngineSandboxExecutable.currentURL().path
     )
     if printsProfileOnly {
         print(profile)
@@ -177,7 +197,10 @@ private func run() -> Int32 {
         layout: layout,
         userName: loginUserName(),
         shellPath: resolvedShell,
-        carryingOver: ProcessInfo.processInfo.environment
+        carryingOver: ProcessInfo.processInfo.environment,
+        appVersion: EngineSandboxAppVersion.displayString(
+            forExecutableURL: EngineSandboxExecutable.currentURL()
+        )
     ))
     guard FileManager.default.changeCurrentDirectoryPath(layout.homeURL.path) else {
         fail("could not enter \(layout.homeURL.path)", code: ExitCode.failure)

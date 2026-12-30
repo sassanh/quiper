@@ -74,6 +74,7 @@ struct Service: Codable, Identifiable {
     var restoreTerminalStateAfterRelaunch: Bool = true
     var sandboxInbound: EngineSandboxInbound = .none
     var sandboxOutbound: EngineSandboxOutbound = .anyIP
+    var sandboxFileAccess: EngineSandboxFileAccessConfiguration = EngineSandboxFileAccessConfiguration()
     var templateActionScriptSync: [UUID: Bool] = [:]
     var templatePromptInputSelectorSync: Bool = false
     var templateCustomCSSSync: Bool = false
@@ -105,6 +106,7 @@ struct Service: Codable, Identifiable {
         case restoreTerminalStateAfterRelaunch
         case sandboxInbound
         case sandboxOutbound
+        case sandboxFileAccess
         case templateActionScriptSync
         case templatePromptInputSelectorSync
         case templateCustomCSSSync
@@ -134,7 +136,8 @@ struct Service: Codable, Identifiable {
          templatePromptInputSelectorSync: Bool = false,
          templateCustomCSSSync: Bool = false,
          sandboxInbound: EngineSandboxInbound = .none,
-         sandboxOutbound: EngineSandboxOutbound = .anyIP) {
+         sandboxOutbound: EngineSandboxOutbound = .anyIP,
+         sandboxFileAccess: EngineSandboxFileAccessConfiguration = EngineSandboxFileAccessConfiguration()) {
         self.id = id
         self.name = name
         self.url = url
@@ -157,6 +160,7 @@ struct Service: Codable, Identifiable {
         self.restoreTerminalStateAfterRelaunch = restoreTerminalStateAfterRelaunch
         self.sandboxInbound = sandboxInbound
         self.sandboxOutbound = sandboxOutbound
+        self.sandboxFileAccess = sandboxFileAccess
         self.templateActionScriptSync = templateActionScriptSync
         self.templatePromptInputSelectorSync = templatePromptInputSelectorSync
         self.templateCustomCSSSync = templateCustomCSSSync
@@ -238,6 +242,10 @@ struct Service: Codable, Identifiable {
         restoreTerminalStateAfterRelaunch = try container.decodeBoolIfPresent(forKey: .restoreTerminalStateAfterRelaunch) ?? true
         sandboxInbound = try container.decodeIfPresent(EngineSandboxInbound.self, forKey: .sandboxInbound) ?? .none
         sandboxOutbound = try container.decodeIfPresent(EngineSandboxOutbound.self, forKey: .sandboxOutbound) ?? .anyIP
+        sandboxFileAccess = (try? container.decodeIfPresent(
+            EngineSandboxFileAccessConfiguration.self,
+            forKey: .sandboxFileAccess
+        )) ?? EngineSandboxFileAccessConfiguration()
         templateActionScriptSync = try container.decodeIfPresent([UUID: Bool].self, forKey: .templateActionScriptSync) ?? [:]
         templatePromptInputSelectorSync = try container.decodeBoolIfPresent(forKey: .templatePromptInputSelectorSync) ?? false
         templateCustomCSSSync = try container.decodeBoolIfPresent(forKey: .templateCustomCSSSync) ?? false
@@ -281,6 +289,9 @@ struct Service: Codable, Identifiable {
             try container.encode(restoreTerminalStateAfterRelaunch, forKey: .restoreTerminalStateAfterRelaunch)
             try container.encode(sandboxInbound, forKey: .sandboxInbound)
             try container.encode(sandboxOutbound, forKey: .sandboxOutbound)
+            if !sandboxFileAccess.isEmpty {
+                try container.encode(sandboxFileAccess, forKey: .sandboxFileAccess)
+            }
             if !templateActionScriptSync.isEmpty {
                 try container.encode(templateActionScriptSync, forKey: .templateActionScriptSync)
             }

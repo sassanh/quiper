@@ -2,16 +2,15 @@ import Foundation
 
 /// Where a jailed engine shell keeps its files. Everything the shell may
 /// write inside the engine lives under one root — `<engine-directory>/sandbox`
-/// — so the Seatbelt write-jail needs a single allow rule, and the engine's
-/// WebKit store and host files at the engine directory's root stay out of
-/// reach.
+/// — so the engine's WebKit store and host files at the engine directory's
+/// root stay out of reach of the default write baseline.
 ///
 /// The layout is a plain value derived from the engine's directory: the
 /// mounted sparsebundle for a secure engine, the ordinary WebKit store folder
 /// for a non-secure one. The stored directory is resolved through symlinks
 /// because Seatbelt matches the kernel's canonical vnode path, not the path
 /// the caller happened to type.
-struct EngineSandboxLayout: Equatable, Sendable {
+nonisolated struct EngineSandboxLayout: Equatable, Sendable {
     /// Name of the jail root inside the engine directory.
     static let rootDirectoryName = "sandbox"
 
@@ -19,7 +18,7 @@ struct EngineSandboxLayout: Equatable, Sendable {
     /// store folder of a non-secure engine.
     let engineDirectoryURL: URL
 
-    /// The jail root; the write-jail allows writes under this path only.
+    /// The jail root included in the default read and write baselines.
     var rootURL: URL {
         engineDirectoryURL.appendingPathComponent(Self.rootDirectoryName, isDirectory: true)
     }
@@ -66,7 +65,9 @@ struct EngineSandboxLayout: Equatable, Sendable {
             cursor = parent
         }
         guard let resolved = realPath(cursor.path) else { return path }
-        return ([resolved] + trailingComponents).joined(separator: "/")
+        guard !trailingComponents.isEmpty else { return resolved }
+        let suffix = trailingComponents.joined(separator: "/")
+        return resolved == "/" ? "/" + suffix : resolved + "/" + suffix
     }
 
     private static func realPath(_ path: String) -> String? {

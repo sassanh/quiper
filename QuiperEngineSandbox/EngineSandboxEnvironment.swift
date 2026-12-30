@@ -66,6 +66,7 @@ enum EngineSandboxEnvironment {
         userName: String,
         shellPath: String,
         carryingOver inherited: [String: String],
+        appVersion: String = "",
         hostPathEntries: [String] = EngineSandboxHostPath.entries()
     ) -> [String: String] {
         var variables: [String: String] = [:]
@@ -90,6 +91,9 @@ enum EngineSandboxEnvironment {
         variables["USER"] = userName
         variables["LOGNAME"] = userName
         variables["SHELL"] = shellPath
+        if !appVersion.isEmpty {
+            variables[EngineSandboxAppVersion.environmentVariableName] = appVersion
+        }
         return variables
     }
 
